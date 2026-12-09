@@ -2036,10 +2036,61 @@ fn move_desktop_cursor_rel(dx: i32, dy: i32) -> Result<()> {
     Ok(())
 }
 
-/// Ask a helper thread to emit one real mouse-move packet at the current
-/// cursor position, without blocking the caller. Latest-wins: requests that
-/// arrive while a packet is in flight collapse into a single follow-up.
-fn request_desktop_motion_packet() {
+/// While a button is held the cursor is moved only by real absolute mouse
+/// packets (the Win+Shift+S overlay and other pointer-stack surfaces ignore
+/// `SetCursorPos` and zero-delta packets). SendInput costs 4-12 ms here, so the
+/// input thread only updates this latest-wins target and a helper thread is the
+/// single writer that delivers it. One writer means a late packet can never
+/// drag the cursor back to a stale position.
+static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+static DRAG_TARGET: AtomicU64 = AtomicU64::new(0);
+static DRAG_SEND: Mutex<()> = Mutex::new(());
+
+fn pack_point(x: i32, y: i32) -> u64 {
+    (u64::from(x as u32) << 32) | u64::from(y as u32)
+}
+
+fn unpack_point(v: u64) -> (i32, i32) {
+    ((v >> 32) as u32 as i32, v as u32 as i32)
+}
+
+fn virtual_desktop() -> (i32, i32, i32, i32) {
+    let ox = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let oy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    let w = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
+    let h = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
+    (ox, oy, w, h)
+}
+
+/// Move the drag target by (dx, dy) and wake the delivery thread.
+fn drag_cursor_rel(dx: i32, dy: i32) -> Result<()> {
+    let (x, y) = if DRAG_ACTIVE.load(Ordering::Acquire) {
+        unpack_point(DRAG_TARGET.load(Ordering::Acquire))
+    } else {
+        let mut cursor = POINT::default();
+        unsafe { GetCursorPos(&mut cursor) }.context("get desktop cursor position")?;
+        (cursor.x, cursor.y)
+    };
+    let (ox, oy, w, h) = virtual_desktop();
+    let x = x.saturating_add(dx).clamp(ox, ox.saturating_add(w - 1));
+    let y = y.saturating_add(dy).clamp(oy, oy.saturating_add(h - 1));
+    DRAG_TARGET.store(pack_point(x, y), Ordering::Release);
+    DRAG_ACTIVE.store(true, Ordering::Release);
+    wake_drag_thread();
+    Ok(())
+}
+
+/// Leave drag mode. With `flush`, first put the cursor exactly on the target so
+/// the following button-up lands where the user stopped.
+fn end_drag(flush: bool) {
+    let _send = DRAG_SEND.lock();
+    if DRAG_ACTIVE.swap(false, Ordering::AcqRel) && flush {
+        let (x, y) = unpack_point(DRAG_TARGET.load(Ordering::Acquire));
+        let _ = send_desktop_mouse_abs(x, y);
+    }
+}
+
+fn wake_drag_thread() {
     static WORKER: OnceLock<(std::sync::Arc<AtomicBool>, thread::Thread)> = OnceLock::new();
     let (pending, thread) = WORKER.get_or_init(|| {
         let pending = std::sync::Arc::new(AtomicBool::new(false));
@@ -2052,15 +2103,17 @@ fn request_desktop_motion_packet() {
                     thread::park();
                     while flag.swap(false, Ordering::AcqRel) {
                         let started = Instant::now();
-                        // A relative zero move emits a real packet at the current
-                        // position and cannot drag the cursor back to a stale
-                        // absolute position (the async race looked like stutter).
-                        let _ = send_relative_mouse_input(0, 0);
+                        {
+                            let _send = DRAG_SEND.lock();
+                            if DRAG_ACTIVE.load(Ordering::Acquire) {
+                                let (x, y) = unpack_point(DRAG_TARGET.load(Ordering::Acquire));
+                                let _ = send_desktop_mouse_abs(x, y);
+                            }
+                        }
                         let us = started.elapsed().as_micros() as u64;
                         // Each packet walks the machine-wide hook chain (avg 3-5 ms
-                        // here); at the ~300 Hz mouse rate that saturated the chain
-                        // and delayed every other input. ~60 Hz is plenty for apps.
-                        thread::sleep(std::time::Duration::from_millis(16));
+                        // here); pacing keeps other input from queueing behind it.
+                        thread::sleep(std::time::Duration::from_millis(6));
                         n += 1;
                         sum += us;
                         max = max.max(us);
@@ -2083,23 +2136,10 @@ fn request_desktop_motion_packet() {
     thread.unpark();
 }
 
-fn send_desktop_mouse_move(dx: i32, dy: i32) -> Result<()> {
-    let mut cursor = POINT::default();
-    unsafe { GetCursorPos(&mut cursor) }.context("get desktop cursor position")?;
-
-    let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
-    let origin_y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
-    let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
-    let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
-    let x = cursor
-        .x
-        .saturating_add(dx)
-        .clamp(origin_x, origin_x.saturating_add(width - 1));
-    let y = cursor
-        .y
-        .saturating_add(dy)
-        .clamp(origin_y, origin_y.saturating_add(height - 1));
-
+fn send_desktop_mouse_abs(x: i32, y: i32) -> Result<()> {
+    let (origin_x, origin_y, width, height) = virtual_desktop();
+    let x = x.clamp(origin_x, origin_x.saturating_add(width - 1));
+    let y = y.clamp(origin_y, origin_y.saturating_add(height - 1));
     let normalize = |value: i32, origin: i32, extent: i32| -> i32 {
         if extent <= 1 {
             0
@@ -2123,6 +2163,12 @@ fn send_desktop_mouse_move(dx: i32, dy: i32) -> Result<()> {
     let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
     anyhow::ensure!(sent == 1, "SendInput desktop mouse move was rejected");
     Ok(())
+}
+
+fn send_desktop_mouse_move(dx: i32, dy: i32) -> Result<()> {
+    let mut cursor = POINT::default();
+    unsafe { GetCursorPos(&mut cursor) }.context("get desktop cursor position")?;
+    send_desktop_mouse_abs(cursor.x.saturating_add(dx), cursor.y.saturating_add(dy))
 }
 
 pub(crate) fn relative_mouse_injection_active() -> bool {
@@ -2230,6 +2276,7 @@ impl InputInject for EnigoInject {
     }
 
     fn warp_pointer(&self, x: i32, y: i32) -> Result<()> {
+        end_drag(false);
         unsafe { SetCursorPos(x, y) }.context("restore relay cursor")?;
         LAST_X.store(x, Ordering::Relaxed);
         LAST_Y.store(y, Ordering::Relaxed);
@@ -2247,6 +2294,7 @@ impl InputInject for EnigoInject {
         if should_use_true_relative_injection(game_foreground, game_drive) {
             // Pointer-lock games continually recenter the cursor and require
             // true relative mickeys.
+            end_drag(false);
             send_relative_mouse_input(dx, dy)?;
         } else if should_emit_mouse_motion_packet(
             game_foreground,
@@ -2265,11 +2313,11 @@ impl InputInject for EnigoInject {
             if mouse_button_held {
                 // SendInput measured 4-12 ms per call while dragging on the
                 // affected laptop (machine-wide hook chain), which capped the
-                // drag at a sluggish rate. Move the cursor directly (<0.1 ms)
-                // and let a helper thread deliver the real packet.
-                move_desktop_cursor_rel(dx, dy)?;
-                request_desktop_motion_packet();
+                // drag at a sluggish rate. Record the target (<0.1 ms) and let
+                // the helper thread deliver real absolute packets to it.
+                drag_cursor_rel(dx, dy)?;
             } else {
+                end_drag(false);
                 send_desktop_mouse_move(dx, dy)?;
             }
             notify_hidden_terminal_of_peer_motion();
@@ -2280,6 +2328,7 @@ impl InputInject for EnigoInject {
             // genuine touchpad events in the same Windows input queue.
             // Direct cursor positioning measured below one millisecond p99
             // and preserves the existing desktop-relative semantics.
+            end_drag(false);
             move_desktop_cursor_rel(dx, dy)?;
         }
         Ok(())
@@ -2306,6 +2355,9 @@ impl InputInject for EnigoInject {
             Direction::Release
         };
         let edge = HeldKey::MouseBtn(btn);
+        if !down {
+            end_drag(true);
+        }
         let mut held = self.held.lock();
         if !should_inject_owned_edge(&held, edge, down) {
             debug!(?btn, "ignored unowned injected mouse-button release");
