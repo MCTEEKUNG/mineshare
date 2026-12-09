@@ -5,6 +5,7 @@
 //! installs (M4) keep working with the standalone daemon binary;
 //! the Tauri shell is for users who want a window.
 
+mod admin_mode;
 mod linux_setup;
 mod startup;
 mod state;
@@ -59,6 +60,22 @@ async fn set_startup_enabled(enabled: bool) -> Result<startup::Status, String> {
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_admin_mode() -> Result<admin_mode::Status, String> {
+    tauri::async_runtime::spawn_blocking(admin_mode::status)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn set_admin_mode(enabled: bool) -> Result<admin_mode::Status, String> {
+    tauri::async_runtime::spawn_blocking(move || admin_mode::set(enabled))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
 }
 
 use mineshare_daemon::audio_status::AudioStatus;
@@ -431,6 +448,8 @@ pub fn run() {
             install_update,
             get_startup_status,
             set_startup_enabled,
+            get_admin_mode,
+            set_admin_mode,
             get_status,
             get_layout,
             set_layout,
