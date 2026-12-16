@@ -1,6 +1,115 @@
-import { useConnectionControl } from "../connectionState";
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useConnectionControl, type PeerSession } from "../connectionState";
 import { useT } from "../i18n";
 import WorkspaceIcon from "./WorkspaceIcon";
+
+function PeerVolumeControl({
+  peer,
+  busy,
+  onToggleMute,
+}: {
+  peer: PeerSession;
+  busy: boolean;
+  onToggleMute: (gain: number, nextMuted: boolean) => void;
+}) {
+  const persistedPercent = Math.round((peer.receive_gain ?? 1) * 100);
+  const [draftPercent, setDraftPercent] = useState<number | null>(null);
+  const draggingRef = useRef(false);
+  const lastSentAtRef = useRef(0);
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const latestPercentRef = useRef(persistedPercent);
+
+  useEffect(() => {
+    if (!draggingRef.current) {
+      setDraftPercent(null);
+      latestPercentRef.current = persistedPercent;
+    }
+  }, [persistedPercent]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingTimerRef.current !== undefined) {
+        clearTimeout(pendingTimerRef.current);
+      }
+    };
+  }, []);
+
+  const displayPercent = draftPercent ?? persistedPercent;
+  const muted = Boolean(peer.receive_muted);
+
+  function pushVolume(percent: number) {
+    lastSentAtRef.current = Date.now();
+    void invoke("set_peer_audio_volume", {
+      deviceId: peer.device_id,
+      receiveGain: percent / 100,
+      receiveMuted: muted,
+    }).catch(() => {});
+  }
+
+  function handleSlide(percent: number) {
+    draggingRef.current = true;
+    latestPercentRef.current = percent;
+    setDraftPercent(percent);
+    const elapsed = Date.now() - lastSentAtRef.current;
+    if (elapsed >= 60) {
+      if (pendingTimerRef.current !== undefined) {
+        clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = undefined;
+      }
+      pushVolume(percent);
+    } else if (pendingTimerRef.current === undefined) {
+      pendingTimerRef.current = setTimeout(() => {
+        pendingTimerRef.current = undefined;
+        pushVolume(latestPercentRef.current);
+      }, 60 - elapsed);
+    }
+  }
+
+  function commitSlide() {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    if (pendingTimerRef.current !== undefined) {
+      clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = undefined;
+    }
+    pushVolume(latestPercentRef.current);
+  }
+
+  return (
+    <div className="mt-3 flex items-center gap-3 text-xs">
+      <button
+        type="button"
+        className="button-secondary px-2.5 py-1 text-[11px]"
+        disabled={busy}
+        onClick={() => onToggleMute(displayPercent / 100, !muted)}
+      >
+        {muted ? "Unmute" : "Mute"}
+      </button>
+      <input
+        type="range"
+        min={0}
+        max={200}
+        step={1}
+        aria-label={`${peer.display_name} volume`}
+        className="flex-1 cursor-pointer [accent-color:var(--ds-accent)]"
+        disabled={muted}
+        value={displayPercent}
+        onPointerDown={() => {
+          draggingRef.current = true;
+        }}
+        onChange={(event) => handleSlide(Number(event.target.value))}
+        onPointerUp={commitSlide}
+        onPointerCancel={commitSlide}
+        onKeyUp={commitSlide}
+        onBlur={commitSlide}
+      />
+      <span className="w-10 text-right tabular-nums text-ds-text-muted">
+        {muted ? "0%" : `${displayPercent}%`}
+      </span>
+    </div>
+  );
+}
 
 export default function ConnectedDevices({ audioOnly = false }: { audioOnly?: boolean }) {
   const { t } = useT();
@@ -33,42 +142,17 @@ export default function ConnectedDevices({ audioOnly = false }: { audioOnly?: bo
           </label>
         </div>
         {peer.receive_audio && (
-          <div className="mt-3 flex items-center gap-3 text-xs">
-            <button
-              type="button"
-              className="button-secondary px-2.5 py-1 text-[11px]"
-              disabled={busy}
-              onClick={() =>
-                change("set_peer_audio_volume", {
-                  deviceId: peer.device_id,
-                  receiveGain: peer.receive_gain ?? 1,
-                  receiveMuted: !(peer.receive_muted ?? false),
-                })
-              }
-            >
-              {peer.receive_muted ? "Unmute" : "Mute"}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={200}
-              step={5}
-              aria-label={`${peer.display_name} volume`}
-              className="flex-1 accent-ds-accent"
-              disabled={busy || Boolean(peer.receive_muted)}
-              value={Math.round((peer.receive_gain ?? 1) * 100)}
-              onChange={(event) =>
-                change("set_peer_audio_volume", {
-                  deviceId: peer.device_id,
-                  receiveGain: Number(event.target.value) / 100,
-                  receiveMuted: Boolean(peer.receive_muted),
-                })
-              }
-            />
-            <span className="w-10 text-right tabular-nums text-ds-text-muted">
-              {peer.receive_muted ? "0%" : `${Math.round((peer.receive_gain ?? 1) * 100)}%`}
-            </span>
-          </div>
+          <PeerVolumeControl
+            peer={peer}
+            busy={busy}
+            onToggleMute={(gain, nextMuted) =>
+              change("set_peer_audio_volume", {
+                deviceId: peer.device_id,
+                receiveGain: gain,
+                receiveMuted: nextMuted,
+              })
+            }
+          />
         )}
       </article>)}
       {!audioOnly && (() => { const local = !peers.some(peer => peer.input_active); return <article className="rounded-2xl bg-ds-elevated p-4" aria-label={t("workspace_local")}>
