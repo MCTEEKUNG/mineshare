@@ -80,6 +80,7 @@ EOF
       ;;
   esac
 
+  rustup target add "$triple"
   cargo build --release --locked -p mineshare-android --target "$triple"
   dest="$PROJECT_ROOT/android/app/src/main/jniLibs/$arch"
   mkdir -p "$dest"
