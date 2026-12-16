@@ -12,6 +12,7 @@ pub mod audio_pipeline;
 pub mod audio_status;
 pub mod clipboard;
 pub mod collect;
+pub mod events;
 pub mod files;
 pub mod identity;
 pub mod input_pipeline;

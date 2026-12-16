@@ -19,10 +19,6 @@ node_modules/
 .npm
 .pnpm-debug.log*
 
-# …but keep MineShare log bundles produced by `mineshare-daemon collect --push`
-!logs/
-!logs/*.log
-
 # OS
 .DS_Store
 Thumbs.db
@@ -41,8 +37,12 @@ desktop.ini
 # Identity files (contain private key)
 identity.json
 
-# Claude Code local config
+# Claude Code / agent local config & scratch
 .claude/
+.opencode/
+.playwright-mcp/
+.rsi/
 .superpowers/
+artifacts/
 mineshare-test.err
 mineshare-test.log

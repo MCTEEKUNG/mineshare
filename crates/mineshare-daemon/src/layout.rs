@@ -110,6 +110,7 @@ fn apply_locally(cfg: &LayoutConfig, propagate: bool) -> Result<()> {
     if propagate && let Some(tx) = PROPAGATE_TX.lock().as_ref() {
         let _ = tx.send(cfg.peer_side.opposite());
     }
+    crate::events::notify(crate::events::DaemonEvent::Layout);
     Ok(())
 }
 
@@ -189,6 +190,8 @@ pub fn set_for_peer(device_id: &str, side: PeerSide) -> Result<()> {
         mineshare_input::set_peer_side(map_side(side));
     }
     crate::runtime::push_peer_side(device_id, side.opposite());
+    crate::events::notify(crate::events::DaemonEvent::Layout);
+    crate::events::notify(crate::events::DaemonEvent::Peers);
     Ok(())
 }
 pub(crate) fn apply_for_peer(device_id: &str, side: PeerSide) -> Result<()> {
@@ -203,6 +206,8 @@ pub(crate) fn apply_for_peer(device_id: &str, side: PeerSide) -> Result<()> {
     if ACTIVE_PEER.lock().as_deref() == Some(device_id) {
         mineshare_input::set_peer_side(map_side(side));
     }
+    crate::events::notify(crate::events::DaemonEvent::Layout);
+    crate::events::notify(crate::events::DaemonEvent::Peers);
     Ok(())
 }
 

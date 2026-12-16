@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
+import { useDaemonEvents } from "../hooks/useDaemonEvents";
 import type { Status } from "../types";
 import { screenDropSide, screenGeometry, screenPosition, screenSides, type PeerSide, type Point } from "../screenLayoutModel";
 
@@ -38,22 +39,18 @@ export default function LayoutPage({ peerName, connected = false, status }: { pe
   }, []);
 
   useEffect(() => { dragSession.current = null; setDrag(null); }, [width]);
-  useEffect(() => {
-    let active = true;
-    const tick = async () => {
-      if (pendingRef.current || dragSession.current || document.hidden) return;
-      const requestedAt = revision.current;
-      try {
-        const value = await invoke<Layout>("get_layout");
-        if (active && requestedAt === revision.current && !pendingRef.current && !dragSession.current) {
-          setLayout(value); setPollError("");
+  useDaemonEvents("layout", () => {
+    if (pendingRef.current || dragSession.current || document.hidden) return;
+    const requestedAt = revision.current;
+    invoke<Layout>("get_layout")
+      .then((value) => {
+        if (requestedAt === revision.current && !pendingRef.current && !dragSession.current) {
+          setLayout(value);
+          setPollError("");
         }
-      } catch (e) { if (active) setPollError(String(e)); }
-    };
-    tick();
-    const timer = setInterval(tick, 2000);
-    return () => { active = false; clearInterval(timer); };
-  }, []);
+      })
+      .catch((e) => setPollError(String(e)));
+  });
 
   async function setSide(peer_side: PeerSide) {
     if (!layout || pendingRef.current || peer_side === layout.peer_side) return;

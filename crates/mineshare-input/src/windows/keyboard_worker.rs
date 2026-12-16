@@ -278,6 +278,9 @@ unsafe extern "system" fn worker_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    };
     #[test]
     fn every_worker_failure_is_recovered_instead_of_retiring_to_webview_hook() {
         use std::cell::Cell;

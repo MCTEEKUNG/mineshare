@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
+import { useDaemonEvents } from "../hooks/useDaemonEvents";
 
 type DeviceInfo = { name: string; is_default: boolean };
 type DevicesSnapshot = {
@@ -14,13 +15,11 @@ export default function DevicesPage() {
   const [devices, setDevices] = useState<DevicesSnapshot | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    let active = true;
-    const tick = () => invoke<DevicesSnapshot>("list_audio_devices").then(value => { if (active) setDevices(value); }).catch(e => { if (active) setError(String(e)); });
-    tick();
-    const timer = setInterval(tick, 5000);
-    return () => { active = false; clearInterval(timer); };
-  }, []);
+  useDaemonEvents("audio", () => {
+    invoke<DevicesSnapshot>("list_audio_devices")
+      .then(setDevices)
+      .catch((e) => setError(String(e)));
+  });
   async function pick(direction: Direction, name: string | null) {
     setBusy(true); setError("");
     const command = direction === "output" ? "set_audio_output_device" : direction === "input" ? "set_audio_input_device" : "set_sysout_capture_device";

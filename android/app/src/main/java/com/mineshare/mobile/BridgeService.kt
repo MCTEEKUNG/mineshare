@@ -46,6 +46,7 @@ data class PhoneState(
     val mediaVolumeMax: Int = 15,
     val remoteVolume: Boolean = false,
     val paused: Boolean = false,
+    val lastFileStatus: String? = null,
 )
 
 object BridgeState {
@@ -62,6 +63,7 @@ class BridgeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var discovery: PeerDiscovery? = null
     private var audio: AudioBridge? = null
+    private var clipboard: ClipboardBridge? = null
     private var started = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -98,6 +100,7 @@ class BridgeService : Service() {
                     updateForeground(active)
                     BridgeState.state.update { it.copy(sharingAudio = active) }
                 }.also { it.startPlayback(scope) }
+                clipboard = ClipboardBridge(this, ::send).also { it.start() }
                 scope.launch {
                     var nextPermissionCheck = 0L
                     var lastEventAt = 0L
@@ -189,6 +192,22 @@ class BridgeService : Service() {
                     }
                 }
             }
+            "clipboard_text" -> clipboard?.applyFromPeer(event.optString("text"))
+            "file_received" -> {
+                val path = event.optString("path")
+                val name = event.optString("name", "file")
+                val saved = FileTransferBridge.saveToDownloads(this, path, name)
+                BridgeState.state.update {
+                    it.copy(lastFileStatus = if (saved != null) "บันทึกไฟล์ $name แล้ว" else "รับไฟล์ $name ล้มเหลว")
+                }
+            }
+            "file_progress" -> {
+                val name = event.optString("name", "file")
+                val status = event.optString("status")
+                BridgeState.state.update {
+                    it.copy(lastFileStatus = "$name ($status)")
+                }
+            }
             "error" -> BridgeState.error(event.optString("message", "Connection failed."))
         }
     }
@@ -213,6 +232,7 @@ class BridgeService : Service() {
     }
 
     override fun onDestroy() {
+        clipboard?.stop()
         discovery?.close()
         audio?.close()
         scope.cancel()

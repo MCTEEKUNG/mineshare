@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
+import { useDaemonEvents } from "../hooks/useDaemonEvents";
 
 type VirtualMicBackend = "pipewire" | "vbcable" | "unavailable";
 type EffectiveAudioState = "disabled" | "idle" | "starting" | "active" | "degraded" | "stopped";
@@ -37,15 +38,11 @@ export default function AudioPage() {
   const [busy, setBusy] = useState(false);
   const { t } = useT();
 
-  useEffect(() => {
-    const tick = () =>
-      invoke<AudioStatus>("get_audio_status")
-        .then((s) => { setStatus(s); setErr(null); })
-        .catch((e) => setErr(String(e)));
-    tick();
-    const id = setInterval(tick, 1500);
-    return () => clearInterval(id);
-  }, []);
+  useDaemonEvents("audio", () => {
+    invoke<AudioStatus>("get_audio_status")
+      .then((s) => { setStatus(s); setErr(null); })
+      .catch((e) => setErr(String(e)));
+  });
 
   async function toggle(stream: Stream, direction: Direction, enabled: boolean) {
     setErr(null);

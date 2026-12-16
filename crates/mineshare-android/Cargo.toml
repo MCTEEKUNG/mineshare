@@ -23,6 +23,7 @@ uuid.workspace = true
 rand.workspace = true
 opus.workspace = true
 socket2.workspace = true
+sha2 = "0.10"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

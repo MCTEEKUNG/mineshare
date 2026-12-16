@@ -9,6 +9,8 @@ pub struct PeerSessionStatus {
     pub input_active: bool,
     pub send_audio: bool,
     pub receive_audio: bool,
+    pub receive_gain: f32,
+    pub receive_muted: bool,
     pub display_width: u32,
     pub display_height: u32,
     pub peer_side: crate::layout::PeerSide,
@@ -23,6 +25,7 @@ pub(super) struct PeerRoute {
     pub file_tx: crate::files::ControlSender,
     pub inject: Arc<dyn InputInject>,
     pub staged_paste: bool,
+    pub png_clipboard: bool,
     pub capabilities: DeviceCapabilities,
     pub touchpad_capabilities: u32,
     pub address: String,
@@ -105,6 +108,8 @@ pub fn select_input_peer(device_id: Option<&str>) -> Result<()> {
     } else {
         crate::status::clear_peer_connected();
     }
+    drop(routes);
+    crate::events::notify(crate::events::DaemonEvent::Peers);
     Ok(())
 }
 
@@ -119,6 +124,7 @@ fn activate(peer: &PeerRoute) {
         crate::files::set_session_tx(peer.file_tx.clone());
     }
     if peer.capabilities.clipboard {
+        crate::clipboard::set_peer_png_support(peer.png_clipboard);
         crate::clipboard::ensure_watcher(
             peer.clip_tx.clone(),
             peer.file_tx.clone(),
@@ -144,6 +150,7 @@ pub(super) fn register(peer: PeerRoute) {
     if select {
         let _ = select_input_peer(Some(&id));
     }
+    crate::events::notify(crate::events::DaemonEvent::Peers);
 }
 
 pub(super) fn unregister(id: &str) -> bool {
@@ -177,6 +184,7 @@ pub(super) fn unregister(id: &str) -> bool {
             let _ = select_input_peer(Some(&next));
         }
     }
+    crate::events::notify(crate::events::DaemonEvent::Peers);
     was_active
 }
 
@@ -205,7 +213,46 @@ pub fn set_peer_audio_route(
         .control_tx
         .send(ControlMsg::AudioRoute { receive_system });
     drop(routes);
+    crate::events::notify(crate::events::DaemonEvent::Peers);
     Ok(())
+}
+
+pub fn set_peer_audio_volume(
+    device_id: &str,
+    receive_gain: f32,
+    receive_muted: bool,
+) -> Result<()> {
+    let mut routes = ROUTES.lock();
+    let peer = routes
+        .peers
+        .get_mut(device_id)
+        .context("device is not connected")?;
+    let gain = if receive_gain.is_finite() {
+        receive_gain.clamp(0.0, 2.0)
+    } else {
+        1.0
+    };
+    crate::settings::set_peer_audio_volume(device_id, gain, receive_muted)?;
+    peer.status.receive_gain = gain;
+    peer.status.receive_muted = receive_muted;
+    drop(routes);
+    crate::events::notify(crate::events::DaemonEvent::Peers);
+    Ok(())
+}
+
+pub(super) fn receive_gain_for(id: &str) -> f32 {
+    ROUTES
+        .lock()
+        .peers
+        .get(id)
+        .map(|peer| {
+            if peer.status.receive_muted {
+                0.0
+            } else {
+                peer.status.receive_gain
+            }
+        })
+        .unwrap_or(1.0)
 }
 
 pub(super) fn sends_audio(id: &str, stream: mineshare_audio::StreamKind) -> bool {
@@ -522,6 +569,8 @@ mod relay_tests {
                     input_active: false,
                     send_audio: false,
                     receive_audio: false,
+                    receive_gain: 1.0,
+                    receive_muted: false,
                     display_width: 100,
                     display_height: 100,
                     peer_side: crate::layout::PeerSide::Bottom,
@@ -533,6 +582,7 @@ mod relay_tests {
                 file_tx: mpsc::channel(1).0,
                 inject,
                 staged_paste: false,
+                png_clipboard: false,
                 capabilities: DeviceCapabilities {
                     pointer: true,
                     ..Default::default()

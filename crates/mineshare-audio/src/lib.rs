@@ -551,6 +551,16 @@ pub trait AudioPlayback: Send + Sync {
     /// Decode and enqueue one frame for playback. Lossy: drops on
     /// buffer overflow (better latency than blocking).
     fn enqueue(&self, session: &PlaybackSession, frame: AudioFrame) -> anyhow::Result<()>;
+
+    /// Decode and enqueue one frame scaled by `gain` (`0.0..=2.0`).
+    fn enqueue_with_gain(
+        &self,
+        session: &PlaybackSession,
+        frame: AudioFrame,
+        _gain: f32,
+    ) -> anyhow::Result<()> {
+        self.enqueue(session, frame)
+    }
 }
 
 pub struct PlaybackSessionLease<'a> {

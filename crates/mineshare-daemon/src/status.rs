@@ -135,6 +135,7 @@ pub(crate) fn set_peer_connected(addr: String, name: Option<String>) {
     *PEER_ADDR.lock() = Some(addr);
     *PEER_NAME.lock() = name;
     PEER_CONNECTED.store(true, Ordering::Relaxed);
+    crate::events::notify(crate::events::DaemonEvent::Status);
 }
 
 pub(crate) fn clear_peer_connected() {
@@ -144,6 +145,7 @@ pub(crate) fn clear_peer_connected() {
     *PEER_NAME.lock() = None;
     *PEER_VERSION.lock() = None;
     publish_counters(0, 0, 0, 0, 0, 0);
+    crate::events::notify(crate::events::DaemonEvent::Status);
 }
 
 pub(crate) fn publish_counters(
@@ -160,6 +162,7 @@ pub(crate) fn publish_counters(
     AUDIO_RECV.store(audio, Ordering::Relaxed);
     INJECT_ERRS.store(inject_errors, Ordering::Relaxed);
     DECRYPT_ERRS.store(decrypt_errors, Ordering::Relaxed);
+    crate::events::notify(crate::events::DaemonEvent::Status);
 }
 
 pub(crate) fn peer_connected() -> bool {

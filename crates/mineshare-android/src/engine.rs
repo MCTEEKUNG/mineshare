@@ -13,6 +13,7 @@ use mineshare_protocol::*;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::runtime::Runtime;
@@ -407,6 +408,52 @@ impl Engine {
                     peer.cancel.send_replace(true);
                 }
                 state.snapshot();
+            }
+            "clipboard_text" => {
+                let text = v["text"].as_str().context("missing text")?;
+                ensure!(text.len() <= 60 * 1024, "clipboard text too large");
+                for peer in state.peers.lock().values() {
+                    let _ = peer
+                        .control
+                        .try_send(ControlMsg::ClipboardText(text.to_owned()));
+                }
+            }
+            "send_file" => {
+                let id = text_field(&v, "device_id")?;
+                let path = PathBuf::from(text_field(&v, "path")?);
+                let control = state
+                    .peers
+                    .lock()
+                    .get(id)
+                    .map(|p| p.control.clone())
+                    .context("device is not connected")?;
+                let file_id = state.serial.fetch_add(1, Ordering::Relaxed);
+                let state_ref = Arc::clone(state);
+                let device_id = id.to_owned();
+                if let Some(rt) = &self.runtime {
+                    rt.spawn(async move {
+                        if let Err(err) =
+                            send_file_task(&state_ref, &device_id, file_id, &path, control).await
+                        {
+                            state_ref.event(json!({
+                                "type": "file_progress",
+                                "id": file_id,
+                                "device_id": device_id,
+                                "status": "failed",
+                                "error": err.to_string(),
+                            }));
+                        }
+                    });
+                }
+            }
+            "cancel_file" => {
+                let id = text_field(&v, "device_id")?;
+                let file_id = v["id"].as_u64().context("missing file id")?;
+                if let Some(peer) = state.peers.lock().get(id) {
+                    let _ = peer
+                        .control
+                        .try_send(ControlMsg::FileCancel { id: file_id });
+                }
             }
             other => bail!("unknown command {other}"),
         }
@@ -940,8 +987,8 @@ async fn session_inner(
             text_input: true,
             system_audio_send: true,
             system_audio_receive: true,
-            clipboard: false,
-            files: false,
+            clipboard: true,
+            files: true,
         },
     };
     let remote: PortAnnounce = tokio::time::timeout(SETUP_TIMEOUT, async {
@@ -1017,6 +1064,7 @@ async fn run_connected(
     mut controls: mpsc::Receiver<ControlMsg>,
 ) -> Result<()> {
     let (mut reader, mut writer) = stream.into_split();
+    let mut incoming_files: HashMap<u64, IncomingFile> = HashMap::new();
     let (reader_tx, mut reader_rx) = mpsc::channel(64);
     let reader_aead = aead.clone_handle();
     let read_task = tokio::spawn(async move {
@@ -1085,6 +1133,25 @@ async fn run_connected(
                     ControlMsg::TextInput(text) if state.owner.lock().as_deref()==Some(id)&&text.len()<=65500=>state.event(json!({"type":"input","kind":"text","device_id":id,"text":text})),
                     ControlMsg::AudioRoute{receive_system}=>remote_receives=receive_system,
                     ControlMsg::SetPeerSide(side)=>state.event(json!({"type":"input","kind":"peer_side","device_id":id,"side":side})),
+                    ControlMsg::ClipboardText(text) if text.len() <= 60 * 1024 => {
+                        state.event(json!({"type":"clipboard_text","device_id":id,"text":text}));
+                    }
+                    ControlMsg::FileOffer { id: file_id, name, size_bytes } => {
+                        handle_file_offer(&state, id, &mut incoming_files, file_id, &name, size_bytes);
+                    }
+                    ControlMsg::FileChunk { id: file_id, offset, data } => {
+                        handle_file_chunk(&state, id, &mut incoming_files, file_id, offset, &data);
+                    }
+                    ControlMsg::FileEnd { id: file_id, sha256 } => {
+                        handle_file_end(&state, id, &mut incoming_files, file_id, sha256);
+                    }
+                    ControlMsg::FileCancel { id: file_id } => {
+                        if let Some(entry) = incoming_files.remove(&file_id) {
+                            drop(entry.file);
+                            let _ = std::fs::remove_file(&entry.temp_path);
+                            state.event(json!({"type":"file_progress","id":file_id,"device_id":id,"name":entry.name,"status":"cancelled"}));
+                        }
+                    }
                     _=>{},
                 }
             }
@@ -1131,6 +1198,211 @@ fn input_event(state: &State, id: &str, event: InputEvent) {
     value["type"] = json!("input");
     value["device_id"] = json!(id);
     state.event(value);
+}
+
+struct IncomingFile {
+    name: String,
+    size_bytes: u64,
+    received: u64,
+    temp_path: PathBuf,
+    file: std::fs::File,
+    sha: Sha256,
+}
+
+fn sanitize_filename(raw: &str) -> String {
+    let base = Path::new(raw)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file.bin");
+    let cleaned: String = base
+        .chars()
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\')
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "file.bin".into()
+    } else {
+        cleaned
+    }
+}
+
+fn handle_file_offer(
+    state: &State,
+    peer_id: &str,
+    incoming: &mut HashMap<u64, IncomingFile>,
+    file_id: u64,
+    raw_name: &str,
+    size_bytes: u64,
+) {
+    const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+    if size_bytes > MAX_FILE_BYTES {
+        return;
+    }
+    let name = sanitize_filename(raw_name);
+    let dir = state.directory.join("incoming");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let temp_path = dir.join(format!("{file_id}.{name}.partial"));
+    let Ok(file) = std::fs::File::create(&temp_path) else {
+        return;
+    };
+    incoming.insert(
+        file_id,
+        IncomingFile {
+            name: name.clone(),
+            size_bytes,
+            received: 0,
+            temp_path,
+            file,
+            sha: Sha256::new(),
+        },
+    );
+    state.event(json!({
+        "type": "file_progress",
+        "id": file_id,
+        "device_id": peer_id,
+        "name": name,
+        "received": 0,
+        "total": size_bytes,
+        "status": "active"
+    }));
+}
+
+fn handle_file_chunk(
+    state: &State,
+    peer_id: &str,
+    incoming: &mut HashMap<u64, IncomingFile>,
+    file_id: u64,
+    offset: u64,
+    data: &[u8],
+) {
+    use std::io::Write;
+    let Some(entry) = incoming.get_mut(&file_id) else {
+        return;
+    };
+    if offset != entry.received || entry.received + (data.len() as u64) > entry.size_bytes {
+        return;
+    }
+    if entry.file.write_all(data).is_err() {
+        return;
+    }
+    entry.sha.update(data);
+    entry.received += data.len() as u64;
+    if entry.received == entry.size_bytes || entry.received % (256 * 1024) < data.len() as u64 {
+        state.event(json!({
+            "type": "file_progress",
+            "id": file_id,
+            "device_id": peer_id,
+            "name": entry.name,
+            "received": entry.received,
+            "total": entry.size_bytes,
+            "status": "active"
+        }));
+    }
+}
+
+fn handle_file_end(
+    state: &State,
+    peer_id: &str,
+    incoming: &mut HashMap<u64, IncomingFile>,
+    file_id: u64,
+    expected_sha: [u8; 32],
+) {
+    let Some(entry) = incoming.remove(&file_id) else {
+        return;
+    };
+    let _ = entry.file.sync_all();
+    drop(entry.file);
+    let actual: [u8; 32] = entry.sha.finalize().into();
+    if entry.received == entry.size_bytes && actual == expected_sha {
+        let final_path = state
+            .directory
+            .join("incoming")
+            .join(format!("{file_id}_{}", entry.name));
+        if std::fs::rename(&entry.temp_path, &final_path).is_ok() {
+            state.event(json!({
+                "type": "file_received",
+                "id": file_id,
+                "device_id": peer_id,
+                "name": entry.name,
+                "path": final_path.to_string_lossy(),
+                "total": entry.size_bytes,
+                "status": "done"
+            }));
+            return;
+        }
+    }
+    let _ = std::fs::remove_file(&entry.temp_path);
+    state.event(json!({
+        "type": "file_progress",
+        "id": file_id,
+        "device_id": peer_id,
+        "name": entry.name,
+        "status": "failed"
+    }));
+}
+
+async fn send_file_task(
+    state: &State,
+    peer_id: &str,
+    file_id: u64,
+    path: &Path,
+    control: mpsc::Sender<ControlMsg>,
+) -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    let mut file = tokio::fs::File::open(path).await?;
+    let size_bytes = file.metadata().await?.len();
+    let name = sanitize_filename(
+        path.file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("file.bin"),
+    );
+    control
+        .send(ControlMsg::FileOffer {
+            id: file_id,
+            name: name.clone(),
+            size_bytes,
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("peer disconnected"))?;
+
+    let mut sha = Sha256::new();
+    let mut offset = 0u64;
+    let mut buf = vec![0u8; 32 * 1024];
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buf[..n]);
+        control
+            .send(ControlMsg::FileChunk {
+                id: file_id,
+                offset,
+                data: buf[..n].to_vec(),
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("peer disconnected"))?;
+        offset += n as u64;
+    }
+    let sha256: [u8; 32] = sha.finalize().into();
+    control
+        .send(ControlMsg::FileEnd {
+            id: file_id,
+            sha256,
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("peer disconnected"))?;
+    state.event(json!({
+        "type": "file_progress",
+        "id": file_id,
+        "device_id": peer_id,
+        "name": name,
+        "received": size_bytes,
+        "total": size_bytes,
+        "status": "done"
+    }));
+    Ok(())
 }
 
 #[cfg(test)]

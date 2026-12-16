@@ -6,6 +6,7 @@
 //! the Tauri shell is for users who want a window.
 
 mod admin_mode;
+mod events;
 mod linux_setup;
 mod startup;
 mod state;
@@ -342,6 +343,28 @@ fn set_sysout_capture_device(name: Option<String>) -> Result<(), String> {
     mineshare_daemon::settings::set_sysout_capture_device(name).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn set_peer_audio_volume(
+    device_id: String,
+    receive_gain: f32,
+    receive_muted: bool,
+) -> Result<(), String> {
+    mineshare_daemon::runtime::set_peer_audio_volume(&device_id, receive_gain, receive_muted)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_diagnostics() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let dir = mineshare_daemon::files::download_dir();
+        let path = mineshare_daemon::collect::export_redacted_bundle(&dir)?;
+        Ok::<_, anyhow::Error>(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 #[cfg(target_os = "windows")]
 fn promote_taskbar_window_icon(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -419,6 +442,7 @@ pub fn run() {
             if let Err(e) = state::bootstrap_runtime() {
                 eprintln!("daemon bootstrap failed: {e:#}");
             }
+            events::spawn_forwarder(app.handle().clone());
             tray::install(app.handle())?;
             Ok(())
         })
@@ -460,6 +484,8 @@ pub fn run() {
             set_audio_output_device,
             set_audio_input_device,
             set_sysout_capture_device,
+            set_peer_audio_volume,
+            export_diagnostics,
             set_input_lock,
             cycle_keyboard_target,
             set_keyboard_target,

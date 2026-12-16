@@ -133,6 +133,10 @@ fn with_state<R>(f: impl FnOnce(&mut HashMap<u64, Transfer>) -> R) -> R {
     f(map)
 }
 
+fn notify_transfers() {
+    crate::events::notify(crate::events::DaemonEvent::Transfers);
+}
+
 pub fn next_id() -> u64 {
     // Independent across peers/restarts, while exactly representable by the
     // JavaScript UI (which sends this ID back when the user presses Cancel).
@@ -518,6 +522,7 @@ pub async fn write_chunk(id: u64, offset: u64, data: &[u8]) -> Result<()> {
             t.bytes_so_far = offset + len;
         }
     });
+    notify_transfers();
     Ok(())
 }
 
@@ -545,6 +550,7 @@ pub async fn finalize_incoming(id: u64, expected_sha: [u8; 32]) -> Result<()> {
         let final_path = t.final_path.clone().context("no final path")?;
         (file, sha, temp_path, final_path)
     };
+    notify_transfers();
     // Flush + close the file before rename (Win complains about
     // renaming an open handle).
     let mut file = file;

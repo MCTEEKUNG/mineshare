@@ -32,6 +32,44 @@ export default function ConnectedDevices({ audioOnly = false }: { audioOnly?: bo
             <span>{t("peers_receive_audio")}</span>
           </label>
         </div>
+        {peer.receive_audio && (
+          <div className="mt-3 flex items-center gap-3 text-xs">
+            <button
+              type="button"
+              className="button-secondary px-2.5 py-1 text-[11px]"
+              disabled={busy}
+              onClick={() =>
+                change("set_peer_audio_volume", {
+                  deviceId: peer.device_id,
+                  receiveGain: peer.receive_gain ?? 1,
+                  receiveMuted: !(peer.receive_muted ?? false),
+                })
+              }
+            >
+              {peer.receive_muted ? "Unmute" : "Mute"}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={200}
+              step={5}
+              aria-label={`${peer.display_name} volume`}
+              className="flex-1 accent-ds-accent"
+              disabled={busy || Boolean(peer.receive_muted)}
+              value={Math.round((peer.receive_gain ?? 1) * 100)}
+              onChange={(event) =>
+                change("set_peer_audio_volume", {
+                  deviceId: peer.device_id,
+                  receiveGain: Number(event.target.value) / 100,
+                  receiveMuted: Boolean(peer.receive_muted),
+                })
+              }
+            />
+            <span className="w-10 text-right tabular-nums text-ds-text-muted">
+              {peer.receive_muted ? "0%" : `${Math.round((peer.receive_gain ?? 1) * 100)}%`}
+            </span>
+          </div>
+        )}
       </article>)}
       {!audioOnly && (() => { const local = !peers.some(peer => peer.input_active); return <article className="rounded-2xl bg-ds-elevated p-4" aria-label={t("workspace_local")}>
         <div className="flex items-center gap-3">

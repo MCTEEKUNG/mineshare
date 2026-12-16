@@ -33,16 +33,55 @@ fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     Some((part(it.next())?, part(it.next())?, part(it.next())?))
 }
 
+#[derive(Clone, Copy)]
+enum LinuxPackageKind {
+    Deb,
+    Rpm,
+    AppImage,
+    Unsupported,
+}
+
+fn linux_package_kind(has_dpkg: bool, has_rpm: bool, in_appimage: bool) -> LinuxPackageKind {
+    if in_appimage {
+        LinuxPackageKind::AppImage
+    } else if has_dpkg {
+        LinuxPackageKind::Deb
+    } else if has_rpm {
+        LinuxPackageKind::Rpm
+    } else {
+        LinuxPackageKind::Unsupported
+    }
+}
+
+fn pick_asset_for<'a>(
+    is_windows: bool,
+    linux_kind: LinuxPackageKind,
+    names: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let mut names = names;
+    if is_windows {
+        names.find(|n| n.ends_with("_x64-setup.exe"))
+    } else {
+        match linux_kind {
+            LinuxPackageKind::Deb => names.find(|n| n.ends_with("_amd64.deb")),
+            LinuxPackageKind::Rpm => names.find(|n| n.ends_with(".x86_64.rpm")),
+            LinuxPackageKind::AppImage => names.find(|n| n.ends_with("_amd64.AppImage")),
+            LinuxPackageKind::Unsupported => None,
+        }
+    }
+}
+
+fn current_linux_kind() -> LinuxPackageKind {
+    linux_package_kind(
+        Path::new("/usr/bin/dpkg").exists(),
+        Path::new("/usr/bin/rpm").exists(),
+        std::env::var_os("APPIMAGE").is_some(),
+    )
+}
+
 /// The installer for this OS, or `None` when it can only be updated by hand.
 fn pick_asset<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    let mut names = names;
-    if cfg!(target_os = "windows") {
-        names.find(|n| n.ends_with("_x64-setup.exe"))
-    } else if cfg!(target_os = "linux") && Path::new("/usr/bin/dpkg").exists() {
-        names.find(|n| n.ends_with("_amd64.deb"))
-    } else {
-        None
-    }
+    pick_asset_for(cfg!(target_os = "windows"), current_linux_kind(), names)
 }
 
 fn curl() -> Command {
@@ -202,15 +241,50 @@ fn start_installer(installer: &Path, exit: impl FnOnce()) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn start_installer(installer: &Path, _exit: impl FnOnce()) -> Result<()> {
-    // The package hooks stop and restart the GUI themselves.
-    let status = Command::new("pkexec")
-        .args(["apt-get", "install", "-y", "--reinstall"])
-        .arg(installer)
-        .status()
-        .context("start installer (pkexec)")?;
-    ensure!(status.success(), "installation was cancelled or failed");
-    Ok(())
+fn start_installer(installer: &Path, exit: impl FnOnce()) -> Result<()> {
+    match current_linux_kind() {
+        LinuxPackageKind::AppImage => {
+            use std::os::unix::fs::PermissionsExt;
+            let current = PathBuf::from(
+                std::env::var_os("APPIMAGE").context("APPIMAGE path missing")?,
+            );
+            let mut perms = std::fs::metadata(installer)?.permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(installer, perms)?;
+            let staged = current.with_extension("AppImage.new");
+            std::fs::copy(installer, &staged).context("stage AppImage replacement")?;
+            std::fs::rename(&staged, &current).context("replace AppImage")?;
+            Command::new(&current)
+                .spawn()
+                .context("relaunch updated AppImage")?;
+            exit();
+            Ok(())
+        }
+        LinuxPackageKind::Rpm => {
+            let status = Command::new("pkexec")
+                .args(["rpm", "-Uvh", "--replacepkgs"])
+                .arg(installer)
+                .status()
+                .context("start installer (pkexec rpm)")?;
+            ensure!(status.success(), "installation was cancelled or failed");
+            Ok(())
+        }
+        LinuxPackageKind::Deb => {
+            // The package hooks stop and restart the GUI themselves.
+            let _ = exit;
+            let status = Command::new("pkexec")
+                .args(["apt-get", "install", "-y", "--reinstall"])
+                .arg(installer)
+                .status()
+                .context("start installer (pkexec)")?;
+            ensure!(status.success(), "installation was cancelled or failed");
+            Ok(())
+        }
+        LinuxPackageKind::Unsupported => {
+            let _ = exit;
+            anyhow::bail!("automatic updates are not supported for this Linux package format")
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
@@ -254,5 +328,43 @@ mod tests {
             assert!(asset_from(&bad_url).is_err());
             assert!(asset_from(&no_digest).is_err());
         }
+    }
+
+    #[test]
+    fn picks_expected_installer_across_platforms_and_linux_formats() {
+        let names = [
+            "MineShare_1.0.0_x64-setup.exe",
+            "MineShare_1.0.0_amd64.deb",
+            "MineShare-1.0.0-1.x86_64.rpm",
+            "MineShare_1.0.0_amd64.AppImage",
+        ];
+        assert_eq!(
+            pick_asset_for(true, LinuxPackageKind::Unsupported, names.iter().copied()),
+            Some("MineShare_1.0.0_x64-setup.exe")
+        );
+        assert_eq!(
+            pick_asset_for(
+                false,
+                linux_package_kind(true, false, false),
+                names.iter().copied()
+            ),
+            Some("MineShare_1.0.0_amd64.deb")
+        );
+        assert_eq!(
+            pick_asset_for(
+                false,
+                linux_package_kind(false, true, false),
+                names.iter().copied()
+            ),
+            Some("MineShare-1.0.0-1.x86_64.rpm")
+        );
+        assert_eq!(
+            pick_asset_for(
+                false,
+                linux_package_kind(true, false, true),
+                names.iter().copied()
+            ),
+            Some("MineShare_1.0.0_amd64.AppImage")
+        );
     }
 }

@@ -147,3 +147,57 @@ jobs:
           cargo clippy --manifest-path installer/windows/maintenance/Cargo.toml --locked -- -D warnings
           cargo test --manifest-path installer/windows/maintenance/Cargo.toml --locked
           powershell.exe -NoProfile -File installer/windows/test-process-stop.ps1
+
+  android-jvm:
+    name: android / unit tests & lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android unit tests and lint
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --console plain
+
+  android-native:
+    name: android / native JNI + APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Rust + Android target
+        uses: dtolnay/rust-toolchain@1.94
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache cargo (android)
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-arm64
+
+      - name: Install ninja & Android NDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
+
+      - name: Build native Android library
+        run: bash scripts/build-android-native.sh --abi arm64-v8a
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew :app:assembleDebug --console plain

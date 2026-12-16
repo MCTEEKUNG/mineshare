@@ -9,6 +9,8 @@ export type PeerSession = {
   input_active: boolean;
   send_audio: boolean;
   receive_audio: boolean;
+  receive_gain?: number;
+  receive_muted?: boolean;
   display_width: number;
   display_height: number;
   peer_side: import("./screenLayoutModel").PeerSide;

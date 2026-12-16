@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "./i18n";
+import { useDaemonEvents } from "./hooks/useDaemonEvents";
 
 type PairingPhase = { kind: "none" } | ({ attempt_id: number } & (
   | { kind: "awaitingpin"; peer_name: string; peer_addr: string }
@@ -25,14 +26,11 @@ export default function PairingModal() {
   const cancelButton = useRef<HTMLButtonElement>(null);
   const { t } = useT();
 
-  useEffect(() => {
-    let active = true;
-    const tick = () =>
-      invoke<PairingPhase>("get_pairing_phase").then((value) => { if (active) setPhase(value); }).catch(() => {});
-    tick();
-    const id = setInterval(tick, 500);
-    return () => { active = false; clearInterval(id); };
-  }, []);
+  useDaemonEvents("pairing", () => {
+    invoke<PairingPhase>("get_pairing_phase")
+      .then(setPhase)
+      .catch(() => {});
+  });
 
   const visible = phase.kind !== "none";
   const attemptId = phase.kind === "none" ? 0 : phase.attempt_id;

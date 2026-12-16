@@ -8,3 +8,6 @@ mineshare-core.workspace = true
 mineshare-input.workspace = true
 serde.workspace = true
 anyhow.workspace = true
+
+[dev-dependencies]
+bincode.workspace = true

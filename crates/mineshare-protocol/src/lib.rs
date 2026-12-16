@@ -70,6 +70,7 @@ pub const CONNECTION_MAGIC: [u8; 8] = *b"MSPAIR05";
 // The legacy announce field is a bitset. Use a non-touchpad bit so older
 // peers can still connect without seeing the new clipboard-only message.
 pub const STAGED_PASTE_CAPABILITY: u32 = 1 << 31;
+pub const CLIPBOARD_PNG_CAPABILITY: u32 = 1 << 29;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ConnectionHello {
     pub magic: [u8; 8],
@@ -262,4 +263,290 @@ pub enum WireFrame {
         state: ForwardedInputState,
     },
     Audio(AudioFrame),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mineshare_input::{Button, KeyCode, LockEffect, LockReply, LockRequest};
+
+    #[test]
+    fn control_msg_variant_discriminants_are_frozen() {
+        let config = bincode::config::standard();
+        let cases: &[(ControlMsg, u8)] = &[
+            (ControlMsg::TakeControl { epoch: 1 }, 0),
+            (ControlMsg::ReleaseControl, 1),
+            (ControlMsg::ForceRelease, 2),
+            (ControlMsg::ClipboardText("hi".into()), 3),
+            (
+                ControlMsg::ClipboardImageStart {
+                    id: 1,
+                    width: 2,
+                    height: 2,
+                    total_bytes: 16,
+                },
+                4,
+            ),
+            (
+                ControlMsg::ClipboardImageChunk {
+                    id: 1,
+                    offset: 0,
+                    data: vec![1, 2, 3, 4],
+                },
+                5,
+            ),
+            (ControlMsg::ClipboardImageEnd { id: 1 }, 6),
+            (ControlMsg::SetPeerSide(PeerSide::Right), 7),
+            (
+                ControlMsg::PinAttempt {
+                    pin: "123456".into(),
+                    device_id: "dev-a".into(),
+                    display_name: "PC-A".into(),
+                },
+                8,
+            ),
+            (
+                ControlMsg::PinAck {
+                    ok: true,
+                    device_id: "dev-b".into(),
+                    display_name: "PC-B".into(),
+                },
+                9,
+            ),
+            (
+                ControlMsg::Ping {
+                    ts_us: 42,
+                    lock_visual: Some(LockVisual {
+                        locked: true,
+                        effect: LockEffect::default(),
+                    }),
+                },
+                10,
+            ),
+            (ControlMsg::Pong { ts_us: 42 }, 11),
+            (
+                ControlMsg::ActivityBeacon {
+                    last_input_ago_ms: Some(150),
+                },
+                12,
+            ),
+            (
+                ControlMsg::FileOffer {
+                    id: 9,
+                    name: "doc.pdf".into(),
+                    size_bytes: 1024,
+                },
+                13,
+            ),
+            (
+                ControlMsg::FileChunk {
+                    id: 9,
+                    offset: 0,
+                    data: vec![0xAA, 0xBB],
+                },
+                14,
+            ),
+            (
+                ControlMsg::FileEnd {
+                    id: 9,
+                    sha256: [0x11; 32],
+                },
+                15,
+            ),
+            (ControlMsg::FileCancel { id: 9 }, 16),
+            (
+                ControlMsg::GameDrive {
+                    active: true,
+                    epoch: 3,
+                },
+                17,
+            ),
+            (
+                ControlMsg::ClipboardFiles {
+                    offer: 4,
+                    ids: vec![1, 2],
+                },
+                18,
+            ),
+            (
+                ControlMsg::InputLockRequest(LockRequest {
+                    epoch: 1,
+                    request: 2,
+                    locked: true,
+                }),
+                19,
+            ),
+            (
+                ControlMsg::InputLockReply(LockReply {
+                    epoch: 1,
+                    request: Some(2),
+                    locked: true,
+                }),
+                20,
+            ),
+            (
+                ControlMsg::PairingDecision {
+                    accepted: true,
+                    reason: String::new(),
+                },
+                21,
+            ),
+            (ControlMsg::ClipboardFileOffer(77), 22),
+            (ControlMsg::ClipboardFilePaste(77), 23),
+            (
+                ControlMsg::ClipboardFileTransfer {
+                    offer: 77,
+                    id: 88,
+                    name: "note.txt".into(),
+                    size_bytes: 12,
+                },
+                24,
+            ),
+            (ControlMsg::TextInput("สวัสดี".into()), 25),
+            (
+                ControlMsg::DisplayGeometry {
+                    width: 1920,
+                    height: 1080,
+                },
+                26,
+            ),
+            (
+                ControlMsg::AudioRoute {
+                    receive_system: true,
+                },
+                27,
+            ),
+        ];
+
+        for (msg, expected_tag) in cases {
+            let bytes = bincode::serde::encode_to_vec(msg, config).unwrap();
+            assert_eq!(bytes[0], *expected_tag, "ABI tag shifted for {msg:?}");
+            let (decoded, len): (ControlMsg, usize) =
+                bincode::serde::decode_from_slice(&bytes, config).unwrap();
+            assert_eq!(len, bytes.len());
+            let reencoded = bincode::serde::encode_to_vec(&decoded, config).unwrap();
+            assert_eq!(bytes, reencoded);
+        }
+    }
+
+    #[test]
+    fn wire_frame_variant_discriminants_are_frozen() {
+        let config = bincode::config::standard();
+        let mut held = ForwardedInputState::default();
+        held.apply_event(InputEvent::Key {
+            code: KeyCode(30),
+            down: true,
+        });
+        held.apply_event(InputEvent::MouseButton {
+            btn: Button::Left,
+            down: true,
+        });
+        let cases: &[(WireFrame, u8)] = &[
+            (
+                WireFrame::Input {
+                    seq: 10,
+                    event: InputEvent::MouseButton {
+                        btn: Button::Left,
+                        down: true,
+                    },
+                },
+                0,
+            ),
+            (
+                WireFrame::InputState {
+                    seq: 11,
+                    after_input_seq: 10,
+                    state: held,
+                },
+                1,
+            ),
+            (
+                WireFrame::Audio(AudioFrame {
+                    stream: StreamKind::SysOut,
+                    seq: 5,
+                    opus: vec![1, 2, 3],
+                }),
+                2,
+            ),
+        ];
+
+        for (frame, expected_tag) in cases {
+            let bytes = bincode::serde::encode_to_vec(frame, config).unwrap();
+            assert_eq!(bytes[0], *expected_tag, "WireFrame tag shifted");
+            let (decoded, len): (WireFrame, usize) =
+                bincode::serde::decode_from_slice(&bytes, config).unwrap();
+            assert_eq!(len, bytes.len());
+            let reencoded = bincode::serde::encode_to_vec(&decoded, config).unwrap();
+            assert_eq!(bytes, reencoded);
+        }
+    }
+
+    #[test]
+    fn port_announce_roundtrip_preserves_capabilities() {
+        let config = bincode::config::standard();
+        let announce = PortAnnounce {
+            udp_port: 24801,
+            daemon_version: "0.0.35 · abc · 2026-12-16 · src:test · control-v5".into(),
+            screen_w: 2560,
+            screen_h: 1440,
+            touchpad_capabilities: STAGED_PASTE_CAPABILITY,
+            capabilities: DeviceCapabilities {
+                os: "windows".into(),
+                pointer: true,
+                keyboard: true,
+                text_input: true,
+                system_audio_send: true,
+                system_audio_receive: true,
+                clipboard: true,
+                files: true,
+            },
+        };
+        let bytes = bincode::serde::encode_to_vec(&announce, config).unwrap();
+        let (decoded, _): (PortAnnounce, usize) =
+            bincode::serde::decode_from_slice(&bytes, config).unwrap();
+        assert_eq!(decoded.udp_port, 24801);
+        assert_eq!(decoded.touchpad_capabilities, STAGED_PASTE_CAPABILITY);
+        assert!(decoded.capabilities.clipboard);
+        assert!(decoded.capabilities.files);
+    }
+
+    #[test]
+    fn connection_hello_validation_enforces_magic_name_and_device_id() {
+        let id = DeviceId::new();
+        let other = DeviceId::new();
+        let valid = ConnectionHello {
+            magic: CONNECTION_MAGIC,
+            device_id: id,
+            display_name: "Desktop".into(),
+            trusts_peer: true,
+            requested: false,
+        };
+        assert!(valid.validate_for(Some(id)).is_ok());
+        assert!(valid.validate_for(None).is_ok());
+        assert!(valid.validate_for(Some(other)).is_err());
+
+        let mut bad_magic = ConnectionHello {
+            magic: *b"MSPAIR04",
+            ..valid
+        };
+        assert!(bad_magic.validate_for(None).is_err());
+
+        bad_magic.magic = CONNECTION_MAGIC;
+        bad_magic.display_name = String::new();
+        assert!(bad_magic.validate_for(None).is_err());
+
+        bad_magic.display_name = "bad\nname".into();
+        assert!(bad_magic.validate_for(None).is_err());
+
+        bad_magic.display_name = "x".repeat(257);
+        assert!(bad_magic.validate_for(None).is_err());
+    }
+
+    #[test]
+    fn peer_side_opposite_is_symmetric() {
+        assert_eq!(PeerSide::Left.opposite(), PeerSide::Right);
+        assert_eq!(PeerSide::Right.opposite(), PeerSide::Left);
+        assert_eq!(PeerSide::Top.opposite(), PeerSide::Bottom);
+        assert_eq!(PeerSide::Bottom.opposite(), PeerSide::Top);
+    }
 }

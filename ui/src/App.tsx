@@ -19,6 +19,7 @@ import {
 } from "./icons";
 import type { Status, Latency, Transfer, ToastEntry } from "./types";
 import TitleBar from "./components/TitleBar";
+import { useDaemonEvents } from "./hooks/useDaemonEvents";
 
 type Tab = "home" | "audio_devices" | "files" | "settings";
 
@@ -35,42 +36,14 @@ export default function App() {
   const paused = control?.paused ?? false;
   const workspaceConnected = peers.length > 0 || Boolean(status?.peer_connected);
 
-  // Status poll — paused when the window is hidden to tray so
-  // we don't churn IPC + React renders for an invisible UI. The
-  // WebView keeps running JS even when minimised, so without this
-  // every minute on the tray costs us 60 invoke round-trips for
-  // nothing. `visibilitychange` re-arms the timer on restore.
-  useEffect(() => {
-    let id: ReturnType<typeof setInterval> | undefined;
-    const tick = () =>
-      invoke<Status>("get_status")
-        .then((s) => {
-          setStatus(s);
-          setError(null);
-        })
-        .catch((e) => setError(String(e)));
-    const start = () => {
-      if (id !== undefined) return;
-      tick();
-      id = setInterval(tick, 1000);
-    };
-    const stop = () => {
-      if (id !== undefined) {
-        clearInterval(id);
-        id = undefined;
-      }
-    };
-    const onVis = () => {
-      if (document.hidden) stop();
-      else start();
-    };
-    if (!document.hidden) start();
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      document.removeEventListener("visibilitychange", onVis);
-      stop();
-    };
-  }, []);
+  useDaemonEvents("status", () => {
+    invoke<Status>("get_status")
+      .then((s) => {
+        setStatus(s);
+        setError(null);
+      })
+      .catch((e) => setError(String(e)));
+  });
 
   // Latency / RTT histogram — only polled while the Home tab is
   // active AND the window is visible (same hide-to-tray rationale
@@ -142,18 +115,10 @@ export default function App() {
     };
   }, []);
 
-  // Watch transfers for completed / failed ones the user hasn't
-  // seen yet → pop a toast for each. Tracking via a ref of "last
-  // seen ids" so completed transfers only toast once even though
-  // we poll forever. Paused when the window is hidden to tray (same
-  // rationale as the get_status/get_latency polls above) so we don't
-  // churn IPC + React renders every 700 ms for an invisible UI.
   const seenTerminalIds = useRef<Set<number>>(new Set());
-  useEffect(() => {
-    let id: ReturnType<typeof setInterval> | undefined;
-    const tick = async () => {
-      try {
-        const list = await invoke<Transfer[]>("get_transfers");
+  useDaemonEvents("transfers", () => {
+    invoke<Transfer[]>("get_transfers")
+      .then((list) => {
         const inFlight = list.filter((tt) =>
           ["pending", "active", "verifying"].includes(tt.status),
         ).length;
@@ -181,32 +146,11 @@ export default function App() {
             })),
           ]);
         }
-      } catch {
+      })
+      .catch(() => {
         /* daemon not ready yet */
-      }
-    };
-    const start = () => {
-      if (id !== undefined) return;
-      tick();
-      id = setInterval(tick, 700);
-    };
-    const stop = () => {
-      if (id !== undefined) {
-        clearInterval(id);
-        id = undefined;
-      }
-    };
-    const onVis = () => {
-      if (document.hidden) stop();
-      else start();
-    };
-    if (!document.hidden) start();
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      document.removeEventListener("visibilitychange", onVis);
-      stop();
-    };
-  }, []);
+      });
+  });
 
   function dismissToast(id: number) {
     setToasts((prev) => prev.filter((tt) => tt.id !== id));

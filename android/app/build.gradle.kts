@@ -11,10 +11,27 @@ android {
         applicationId = "com.mineshare.mobile"
         minSdk = 34
         targetSdk = 37
-        versionCode = 35
-        versionName = "0.0.35"
+        versionCode = (System.getenv("MINESHARE_VERSION_CODE")?.toIntOrNull()) ?: 36
+        versionName = System.getenv("MINESHARE_VERSION_NAME") ?: "0.0.36"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    signingConfigs {
+        val keystorePath = System.getenv("MINESHARE_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("MINESHARE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MINESHARE_KEY_ALIAS")
+                keyPassword = System.getenv("MINESHARE_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -45,4 +62,8 @@ val verifyNativeBridge by tasks.registering {
         }
     }
 }
-tasks.named("preBuild") { dependsOn(verifyNativeBridge) }
+tasks.matching {
+    it.name == "mergeDebugJniLibFolders" || it.name == "mergeReleaseJniLibFolders"
+}.configureEach {
+    dependsOn(verifyNativeBridge)
+}

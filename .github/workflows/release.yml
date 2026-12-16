@@ -157,6 +157,71 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
 
+  build-android:
+    name: build / android-apk
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Rust + Android targets
+        uses: dtolnay/rust-toolchain@1.94
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Cargo (Android)
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-release
+
+      - name: Install ninja, cmake & Android NDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
+
+      - name: Build native Android libraries
+        run: bash scripts/build-android-native.sh --abi arm64-v8a,x86_64
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Android APK
+        working-directory: android
+        env:
+          MINESHARE_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MINESHARE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MINESHARE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MINESHARE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME:-v0.0.35}"
+          export MINESHARE_VERSION_NAME="${tag#v}"
+          mkdir -p ../artifacts
+          if [ -n "${MINESHARE_KEYSTORE_BASE64:-}" ]; then
+            echo "$MINESHARE_KEYSTORE_BASE64" | base64 -d > release.keystore
+            export MINESHARE_KEYSTORE_PATH="$PWD/release.keystore"
+            ./gradlew :app:assembleRelease --console plain
+            cp app/build/outputs/apk/release/app-release.apk "../artifacts/MineShare_${MINESHARE_VERSION_NAME}_android.apk"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not set; publishing debug-signed APK"
+            ./gradlew :app:assembleDebug --console plain
+            cp app/build/outputs/apk/debug/app-debug.apk "../artifacts/MineShare_${MINESHARE_VERSION_NAME}_android-debug.apk"
+          fi
+          cd ../artifacts
+          sha256sum * > SHA256SUMS-android.txt
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mineshare-android
+          path: artifacts/*
+          if-no-files-found: error
+
   installer-acceptance:
     name: Windows upgrade / ${{ matrix.scenario }}
     needs: build
@@ -189,7 +254,7 @@ jobs:
   stage-release:
     name: Stage draft only after installer acceptance
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build, installer-acceptance]
+    needs: [build, build-android, installer-acceptance]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/download-artifact@v4

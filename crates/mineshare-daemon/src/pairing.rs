@@ -107,6 +107,8 @@ pub fn set_phase(p: PairingPhase) {
     )
     .then(|| Instant::now() + Duration::from_secs(3));
     state.phase = p;
+    drop(state);
+    crate::events::notify(crate::events::DaemonEvent::Pairing);
 }
 
 /// Scoped to the runtime's exclusive session lifetime. Cancellation drops this

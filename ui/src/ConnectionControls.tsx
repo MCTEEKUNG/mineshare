@@ -4,6 +4,7 @@ import { useT } from "./i18n";
 
 import { ConnectionContext, useConnectionControl, type Control, type PeerSession } from "./connectionState";
 import DevicePicker from "./DevicePicker";
+import { useDaemonEvents } from "./hooks/useDaemonEvents";
 
 export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [control, setControl] = useState<Control | null>(null);
@@ -12,34 +13,37 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const revision = useRef(0);
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    let loading = false;
-    const tick = async () => {
-      if (loading) return;
-      loading = true;
-      const requestedAt = revision.current;
-      try {
-        const [next, sessions] = await Promise.all([
-          invoke<Control>("get_connection_control"),
-          invoke<PeerSession[]>("list_connected_peers"),
-        ]);
-        if (active && requestedAt === revision.current) {
-          setControl(next); setPeers(Array.isArray(sessions) ? sessions : []); setPollError(null);
+  const loadingRef = useRef(false);
+  const refresh = () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    const requestedAt = revision.current;
+    Promise.all([
+      invoke<Control>("get_connection_control"),
+      invoke<PeerSession[]>("list_connected_peers"),
+    ])
+      .then(([next, sessions]) => {
+        if (requestedAt === revision.current) {
+          setControl(next);
+          setPeers(Array.isArray(sessions) ? sessions : []);
+          setPollError(null);
         }
-      } catch (e) { if (active) setPollError(String(e)); }
-      finally { loading = false; }
-    };
-    const syncVisibility = () => {
-      if (timer !== undefined) clearInterval(timer);
-      timer = undefined;
-      if (!document.hidden) { void tick(); timer = setInterval(tick, 500); }
-    };
-    syncVisibility();
-    document.addEventListener("visibilitychange", syncVisibility);
-    return () => { active = false; clearInterval(timer); document.removeEventListener("visibilitychange", syncVisibility); };
-  }, []);
+      })
+      .catch((e) => setPollError(String(e)))
+      .finally(() => {
+        loadingRef.current = false;
+      });
+  };
+  useDaemonEvents(["peers", "status"], refresh);
+
+  // Retry only while recovering from startup/transient IPC errors.
+  useEffect(() => {
+    if (control !== null && pollError === null) return;
+    const id = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 500);
+    return () => clearInterval(id);
+  }, [control, pollError]);
 
   async function change(command: string, args: Record<string, unknown>) {
     revision.current++;

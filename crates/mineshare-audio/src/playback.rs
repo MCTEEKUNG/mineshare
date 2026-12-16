@@ -200,15 +200,17 @@ pub struct CpalPlayback {
 struct QueuedAudioFrame {
     session: PlaybackSession,
     frame: AudioFrame,
+    gain: f32,
     queued_at: Instant,
 }
 
-fn publish_current_session_frame(
+fn publish_current_session_frame_with_gain(
     tx: &mpsc::SyncSender<QueuedAudioFrame>,
     ingress_order: &Mutex<()>,
     session: &PlaybackSession,
     current_session: &PlaybackSession,
     frame: AudioFrame,
+    gain: f32,
 ) -> std::result::Result<bool, mpsc::TrySendError<QueuedAudioFrame>> {
     let _guard = ingress_order.lock();
     if accepted_session_epoch(session, current_session).is_none() {
@@ -217,6 +219,11 @@ fn publish_current_session_frame(
     match tx.try_send(QueuedAudioFrame {
         session: session.clone(),
         frame,
+        gain: if gain.is_finite() {
+            gain.clamp(0.0, 2.0)
+        } else {
+            1.0
+        },
         queued_at: Instant::now(),
     }) {
         Ok(()) => {
@@ -225,6 +232,17 @@ fn publish_current_session_frame(
         }
         Err(error) => Err(error),
     }
+}
+
+#[cfg(test)]
+fn publish_current_session_frame(
+    tx: &mpsc::SyncSender<QueuedAudioFrame>,
+    ingress_order: &Mutex<()>,
+    session: &PlaybackSession,
+    current_session: &PlaybackSession,
+    frame: AudioFrame,
+) -> std::result::Result<bool, mpsc::TrySendError<QueuedAudioFrame>> {
+    publish_current_session_frame_with_gain(tx, ingress_order, session, current_session, frame, 1.0)
 }
 
 fn consume_published_frame(ingress_order: &Mutex<()>, queued: &QueuedAudioFrame) {
@@ -341,13 +359,23 @@ impl AudioPlayback for CpalPlayback {
     }
 
     fn enqueue(&self, session: &PlaybackSession, frame: AudioFrame) -> Result<()> {
+        self.enqueue_with_gain(session, frame, 1.0)
+    }
+
+    fn enqueue_with_gain(
+        &self,
+        session: &PlaybackSession,
+        frame: AudioFrame,
+        gain: f32,
+    ) -> Result<()> {
         let current_session = self.current_session.lock();
-        match publish_current_session_frame(
+        match publish_current_session_frame_with_gain(
             &self.tx,
             &self.ingress_order,
             session,
             &current_session,
             frame,
+            gain,
         ) {
             Ok(_) => Ok(()),
             Err(mpsc::TrySendError::Full(_)) => {
@@ -791,6 +819,7 @@ fn run_playback_thread(
                     &mut pending_build_epoch,
                     &mut next_build_attempt,
                 );
+                let gain = queued.gain;
                 let frame = queued.frame;
                 let queue_dropped = queue_dropped_frames.swap(0, Ordering::Relaxed);
                 if queue_dropped > 0 {
@@ -865,6 +894,11 @@ fn run_playback_thread(
                             continue;
                         }
                     };
+                    if (gain - 1.0).abs() > 0.001 {
+                        for sample in &mut scratch[..n] {
+                            *sample = (*sample * gain).clamp(-1.0, 1.0);
+                        }
+                    }
                     push_samples(&mut ctx.producer, &scratch[..n], &mut ring_dropped_samples);
                     frames_since_watchdog += 1;
 
@@ -1526,6 +1560,7 @@ mod tests {
         tx.send(QueuedAudioFrame {
             session: stale_session,
             queued_at: Instant::now(),
+            gain: 1.0,
             frame: AudioFrame {
                 stream: StreamKind::SysOut,
                 seq: 1,

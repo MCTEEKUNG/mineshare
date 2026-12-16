@@ -39,6 +39,7 @@ arboard = { workspace = true }
 socket2 = { workspace = true }
 rand = { workspace = true }
 sha2 = "0.10"
+png = "0.18"
 
 [build-dependencies]
 sha2 = "0.10"

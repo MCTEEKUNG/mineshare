@@ -20,10 +20,29 @@ use std::path::{Path, PathBuf};
 
 static SETTINGS_IO: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+fn default_audio_gain() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PeerAudioRoute {
     pub send: bool,
     pub receive: bool,
+    #[serde(default = "default_audio_gain")]
+    pub receive_gain: f32,
+    #[serde(default)]
+    pub receive_muted: bool,
+}
+
+impl Default for PeerAudioRoute {
+    fn default() -> Self {
+        Self {
+            send: false,
+            receive: false,
+            receive_gain: 1.0,
+            receive_muted: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -384,12 +403,40 @@ fn with_peer_audio_route(
     send: bool,
     receive: bool,
 ) -> Settings {
-    settings
+    let existing = settings
         .peer_audio_routes
-        .insert(device_id.into(), PeerAudioRoute { send, receive });
+        .get(device_id)
+        .cloned()
+        .unwrap_or_default();
+    settings.peer_audio_routes.insert(
+        device_id.into(),
+        PeerAudioRoute {
+            send,
+            receive,
+            ..existing
+        },
+    );
     settings.audio_send_sysout |= send;
     settings.audio_play_sysout |= receive;
     settings
+}
+
+pub fn set_peer_audio_volume(device_id: &str, gain: f32, muted: bool) -> Result<()> {
+    let _io = SETTINGS_IO.lock();
+    let mut settings = load();
+    let mut route = settings
+        .peer_audio_routes
+        .get(device_id)
+        .cloned()
+        .unwrap_or_default();
+    route.receive_gain = if gain.is_finite() {
+        gain.clamp(0.0, 2.0)
+    } else {
+        1.0
+    };
+    route.receive_muted = muted;
+    settings.peer_audio_routes.insert(device_id.into(), route);
+    persist_then_apply(&settings, save, push_to_audio_layer)
 }
 
 #[cfg(test)]
@@ -413,14 +460,16 @@ mod tests {
             restored.peer_audio_routes["phone"],
             PeerAudioRoute {
                 send: true,
-                receive: false
+                receive: false,
+                ..Default::default()
             }
         );
         assert_eq!(
             restored.peer_audio_routes["laptop"],
             PeerAudioRoute {
                 send: false,
-                receive: true
+                receive: true,
+                ..Default::default()
             }
         );
         let mut disabled = restored;

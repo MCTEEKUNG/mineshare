@@ -84,6 +84,11 @@ pub enum ClipboardEvent {
 static LAST_CLIPBOARD: Mutex<Option<ClipboardFingerprint>> = Mutex::new(None);
 static WATCHER_RUNNING: AtomicBool = AtomicBool::new(false);
 static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
+static PEER_SUPPORTS_PNG: AtomicBool = AtomicBool::new(false);
+
+pub fn set_peer_png_support(enabled: bool) {
+    PEER_SUPPORTS_PNG.store(enabled, Ordering::Relaxed);
+}
 
 /// Channel to the single clipboard-owning thread. `apply_from_peer`
 /// pushes inbound peer text here instead of touching `arboard`
@@ -657,6 +662,49 @@ impl Drop for WatcherRunning {
     }
 }
 
+const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+fn encode_rgba_to_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(rgba).ok()?;
+    drop(writer);
+    Some(out)
+}
+
+fn decode_png_to_rgba(bytes: &[u8], expected_w: usize, expected_h: usize) -> Result<Vec<u8>> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut reader = decoder.read_info()?;
+    let info = reader.info();
+    anyhow::ensure!(
+        info.width as usize == expected_w && info.height as usize == expected_h,
+        "clipboard PNG dimensions mismatch"
+    );
+    let mut buf = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .ok_or_else(|| anyhow::anyhow!("PNG buffer size overflow"))?
+    ];
+    let out_info = reader.next_frame(&mut buf)?;
+    let raw = &buf[..out_info.buffer_size()];
+    match out_info.color_type {
+        png::ColorType::Rgba => Ok(raw.to_vec()),
+        png::ColorType::Rgb => {
+            let mut rgba = Vec::with_capacity(expected_w * expected_h * 4);
+            for rgb in raw.chunks_exact(3) {
+                rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+            Ok(rgba)
+        }
+        other => anyhow::bail!("unsupported clipboard PNG color type: {other:?}"),
+    }
+}
+
 struct IncomingImage {
     id: u64,
     width: usize,
@@ -667,17 +715,32 @@ struct IncomingImage {
 }
 
 impl IncomingImage {
+    #[cfg(test)]
     fn new(id: u64, width: u32, height: u32, total_bytes: u64) -> Result<Self> {
+        Self::new_with_mode(id, width, height, total_bytes, false)
+    }
+
+    fn new_with_mode(
+        id: u64,
+        width: u32,
+        height: u32,
+        total_bytes: u64,
+        allow_compressed: bool,
+    ) -> Result<Self> {
         let width = usize::try_from(width)?;
         let height = usize::try_from(height)?;
         let total_bytes = usize::try_from(total_bytes)?;
-        validate_image_shape(width, height, total_bytes)?;
+        if allow_compressed {
+            validate_incoming_image_bounds(width, height, total_bytes)?;
+        } else {
+            validate_image_shape(width, height, total_bytes)?;
+        }
         Ok(Self {
             id,
             width,
             height,
             total_bytes,
-            rgba: Vec::with_capacity(total_bytes),
+            rgba: Vec::with_capacity(total_bytes.min(MAX_IMAGE_BYTES)),
             received_revision: clipboard_revision(),
         })
     }
@@ -711,12 +774,39 @@ impl IncomingImage {
             self.rgba.len(),
             self.total_bytes
         );
+        let rgba = if self.rgba.starts_with(PNG_MAGIC) {
+            decode_png_to_rgba(&self.rgba, self.width, self.height)?
+        } else {
+            validate_image_shape(self.width, self.height, self.rgba.len())?;
+            self.rgba
+        };
         Ok(arboard::ImageData {
             width: self.width,
             height: self.height,
-            bytes: Cow::Owned(self.rgba),
+            bytes: Cow::Owned(rgba),
         })
     }
+}
+
+fn validate_incoming_image_bounds(width: usize, height: usize, total_bytes: usize) -> Result<()> {
+    anyhow::ensure!(
+        width > 0 && height > 0,
+        "clipboard image has zero dimensions"
+    );
+    let expected = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| anyhow::anyhow!("clipboard image dimensions overflow"))?;
+    anyhow::ensure!(
+        expected <= MAX_IMAGE_BYTES,
+        "clipboard image exceeds {} MB",
+        MAX_IMAGE_BYTES / 1024 / 1024
+    );
+    anyhow::ensure!(
+        total_bytes > 0 && total_bytes <= expected,
+        "clipboard image payload size out of bounds: {total_bytes} (max {expected})"
+    );
+    Ok(())
 }
 
 fn validate_image_shape(width: usize, height: usize, total_bytes: usize) -> Result<()> {
@@ -767,18 +857,25 @@ fn send_image(tx: &Sender<ClipboardEvent>, image: arboard::ImageData<'static>) -
         return true;
     };
     let id = NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed);
+    let encoded_png = if PEER_SUPPORTS_PNG.load(Ordering::Relaxed) {
+        encode_rgba_to_png(width, height, image.bytes.as_ref()).filter(|p| p.len() < total_bytes)
+    } else {
+        None
+    };
+    let wire_bytes: &[u8] = encoded_png.as_deref().unwrap_or(image.bytes.as_ref());
+    let wire_len = wire_bytes.len();
     if tx
         .blocking_send(ClipboardEvent::ImageStart {
             id,
             width,
             height,
-            total_bytes: total_bytes as u64,
+            total_bytes: wire_len as u64,
         })
         .is_err()
     {
         return false;
     }
-    for (index, chunk) in image.bytes.chunks(IMAGE_CHUNK_BYTES).enumerate() {
+    for (index, chunk) in wire_bytes.chunks(IMAGE_CHUNK_BYTES).enumerate() {
         if tx
             .blocking_send(ClipboardEvent::ImageChunk {
                 id,
@@ -1173,7 +1270,13 @@ fn assemble_event(
             total_bytes,
         } => {
             *incoming = None;
-            *incoming = Some(IncomingImage::new(id, width, height, total_bytes)?);
+            *incoming = Some(IncomingImage::new_with_mode(
+                id,
+                width,
+                height,
+                total_bytes,
+                PEER_SUPPORTS_PNG.load(Ordering::Relaxed),
+            )?);
             Ok(None)
         }
         ClipboardEvent::ImageChunk { id, offset, data } => {
@@ -1802,5 +1905,26 @@ mod tests {
             rx.try_recv().unwrap(),
             ClipboardEvent::ImageEnd { .. }
         ));
+    }
+
+    #[test]
+    fn png_roundtrip_compresses_and_decodes_clipboard_image() {
+        let w = 64u32;
+        let h = 64u32;
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend_from_slice(&[(x * 4) as u8, (y * 4) as u8, 128, 255]);
+            }
+        }
+        let png = encode_rgba_to_png(w, h, &rgba).expect("png encode");
+        assert!(png.starts_with(PNG_MAGIC));
+        assert!(png.len() < rgba.len(), "PNG should compress solid gradient");
+        let mut incoming = IncomingImage::new_with_mode(1, w, h, png.len() as u64, true).unwrap();
+        incoming.push(1, 0, &png).unwrap();
+        let decoded = incoming.finish(1).unwrap();
+        assert_eq!(decoded.width, w as usize);
+        assert_eq!(decoded.height, h as usize);
+        assert_eq!(decoded.bytes.as_ref(), rgba.as_slice());
     }
 }

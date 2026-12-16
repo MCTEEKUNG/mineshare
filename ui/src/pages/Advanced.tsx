@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useDaemonEvents } from "../hooks/useDaemonEvents";
 
 type Status = {
   peer_connected: boolean;
@@ -30,13 +31,26 @@ type Settings = {
  */
 export default function AdvancedPage() {
   const [s, setS] = useState<Status | null>(null);
+  const [diagPath, setDiagPath] = useState<string | null>(null);
+  const [diagErr, setDiagErr] = useState<string | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
 
-  useEffect(() => {
-    const tick = () => invoke<Status>("get_status").then(setS).catch(() => {});
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, []);
+  useDaemonEvents("status", () => {
+    invoke<Status>("get_status").then(setS).catch(() => {});
+  });
+
+  async function onExportDiagnostics() {
+    setDiagBusy(true);
+    setDiagErr(null);
+    try {
+      const path = await invoke<string>("export_diagnostics");
+      setDiagPath(path);
+    } catch (e) {
+      setDiagErr(String(e));
+    } finally {
+      setDiagBusy(false);
+    }
+  }
 
   return (
     <section className="grid gap-6">
@@ -98,6 +112,31 @@ export default function AdvancedPage() {
             didn't pick up XAUTHORITY.
           </li>
         </ul>
+      </div>
+
+      <div className="rounded-xl border border-ds-border bg-ds-surface p-5">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-base font-semibold text-ds-text">Diagnostics</p>
+            <p className="text-xs text-ds-text-muted mt-1">
+              Export redacted logs, settings, layout, and latency stats to Downloads/MineShare.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="button-secondary shrink-0"
+            disabled={diagBusy}
+            onClick={onExportDiagnostics}
+          >
+            {diagBusy ? "Exporting…" : "Export diagnostics"}
+          </button>
+        </div>
+        {diagPath && (
+          <p className="mt-3 text-xs text-ds-accent break-all">Saved to {diagPath}</p>
+        )}
+        {diagErr && (
+          <p role="alert" className="mt-3 text-xs text-ds-danger">{diagErr}</p>
+        )}
       </div>
     </section>
   );

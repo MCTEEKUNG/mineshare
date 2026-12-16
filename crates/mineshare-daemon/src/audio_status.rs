@@ -144,18 +144,22 @@ pub fn snapshot() -> AudioStatus {
 pub fn set_send_sysout(v: bool) {
     SEND_SYSOUT.store(v, Ordering::Relaxed);
     tracing::info!(enabled = v, "audio toggle: send sysout");
+    crate::events::notify(crate::events::DaemonEvent::Audio);
 }
 pub fn set_play_sysout(v: bool) {
     PLAY_SYSOUT.store(v, Ordering::Relaxed);
     tracing::info!(enabled = v, "audio toggle: play sysout");
+    crate::events::notify(crate::events::DaemonEvent::Audio);
 }
 pub fn set_send_mic(v: bool) {
     SEND_MIC.store(v, Ordering::Relaxed);
     tracing::info!(enabled = v, "audio toggle: send mic");
+    crate::events::notify(crate::events::DaemonEvent::Audio);
 }
 pub fn set_play_mic(v: bool) {
     PLAY_MIC.store(v, Ordering::Relaxed);
     tracing::info!(enabled = v, "audio toggle: play mic");
+    crate::events::notify(crate::events::DaemonEvent::Audio);
 }
 
 #[cfg(test)]

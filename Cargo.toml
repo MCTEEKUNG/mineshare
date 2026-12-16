@@ -12,12 +12,12 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.35"
+version = "0.0.36"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
 authors = ["MineShare Contributors"]
-repository = "https://github.com/local/mineshare"
+repository = "https://github.com/MCTEEKUNG/mineshare"
 
 [workspace.dependencies]
 # internal

@@ -61,7 +61,7 @@ Grab the newest installer for your OS from the **[latest release ›](https://gi
 
 | Version | What it is |
 |---|---|
-| **[v0.0.32](https://github.com/MCTEEKUNG/mineshare/releases/tag/v0.0.32)** | Latest published release (installers below). The badge at the top always shows the newest one. |
+| **[v0.0.36](https://github.com/MCTEEKUNG/mineshare/releases/tag/v0.0.36)** | Latest published release (installers below). The badge at the top always shows the newest one. |
 | [v0.0.31](https://github.com/MCTEEKUNG/mineshare/releases/tag/v0.0.31) | Previous release. Windows laptops cannot cross to the other computer with a Precision Touchpad on this version; use v0.0.32. |
 
 Both computers must run a compatible build, so install the same version on each.
@@ -184,7 +184,7 @@ chmod +x MineShare_<ver>_amd64.AppImage
 
 ## Building installers from source
 
-You'll need Rust **1.94+**, Bun (or npm), and the platform deps below.
+You'll need Rust **1.94+**, Node.js 24+ (npm), and the platform deps below.
 
 ### Windows
 ```powershell
@@ -297,11 +297,11 @@ cargo run --bin mineshare-daemon -- run
 
 # Tauri GUI (frontend hot-reload)
 cd ui
-bun install
-bun tauri dev          # spins up Vite + Tauri shell, hot-reload on save
+npm ci
+npm run tauri -- dev          # spins up Vite + Tauri shell, hot-reload on save
 
 # Production build (per-platform installer artifacts)
-bun tauri build
+npm run tauri -- build
 ```
 
 Logs land in `<config_dir>/MineShare/logs/daemon.YYYY-MM-DD`:

@@ -214,6 +214,56 @@ fn has_staged_changes(path: &str) -> Result<bool> {
     }
 }
 
+pub fn redact_sensitive_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for line in input.lines() {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("private_key") || lower.contains("secret_key") {
+            out.push_str("[redacted key material]\n");
+        } else if lower.contains("pin=") || lower.contains("\"pin\"") {
+            out.push_str("[redacted pairing pin]\n");
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub fn export_redacted_bundle(dest_dir: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(dest_dir).context("create diagnostic destination directory")?;
+    let host = host_label();
+    let stamp = OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_else(|_| "unknown".into())
+        .replace(':', "-");
+    let target = dest_dir.join(format!("mineshare-diagnostics-{host}-{stamp}.txt"));
+
+    let mut out = String::new();
+    out.push_str(&build_header(&host)?);
+    out.push_str("\n=== Settings ===\n");
+    if let Ok(settings_json) = serde_json::to_string_pretty(&crate::settings::load()) {
+        out.push_str(&settings_json);
+        out.push('\n');
+    }
+    out.push_str("\n=== Layout ===\n");
+    if let Ok(layout_json) = serde_json::to_string_pretty(&crate::layout::current()) {
+        out.push_str(&layout_json);
+        out.push('\n');
+    }
+    out.push_str("\n=== Latency ===\n");
+    if let Ok(latency_json) = serde_json::to_string_pretty(&crate::latency::snapshot()) {
+        out.push_str(&latency_json);
+        out.push('\n');
+    }
+    out.push_str("\n=== Daemon log (most recent first) ===\n\n");
+    out.push_str(&read_recent_logs(MAX_RECENT_FILES, MAX_BUNDLE_BYTES)?);
+
+    let redacted = redact_sensitive_text(&out);
+    fs::write(&target, redacted).with_context(|| format!("write {}", target.display()))?;
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +274,15 @@ mod tests {
             log_commit_args("logs/host.log", "snapshot"),
             ["commit", "--only", "-m", "snapshot", "--", "logs/host.log"]
         );
+    }
+
+    #[test]
+    fn redacted_bundle_strips_private_keys_and_pins() {
+        let raw = "host: pc\n\"private_key\": [1,2,3]\npin=123456\nok line\n";
+        let redacted = redact_sensitive_text(raw);
+        assert!(!redacted.contains("private_key"));
+        assert!(!redacted.contains("123456"));
+        assert!(redacted.contains("host: pc"));
+        assert!(redacted.contains("ok line"));
     }
 }

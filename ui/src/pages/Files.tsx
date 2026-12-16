@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useT } from "../i18n";
+import { useDaemonEvents } from "../hooks/useDaemonEvents";
 
 type Direction = "sending" | "receiving";
 type Status =
@@ -38,13 +39,9 @@ export default function FilesPage() {
   const [dragOver, setDragOver] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  useEffect(() => {
-    const tick = () =>
-      invoke<Transfer[]>("get_transfers").then(setTransfers).catch(() => {});
-    tick();
-    const id = setInterval(tick, 500);
-    return () => clearInterval(id);
-  }, []);
+  useDaemonEvents("transfers", () => {
+    invoke<Transfer[]>("get_transfers").then(setTransfers).catch(() => {});
+  });
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
