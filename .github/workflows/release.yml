@@ -205,11 +205,11 @@ jobs:
           if [ -n "${MINESHARE_KEYSTORE_BASE64:-}" ]; then
             echo "$MINESHARE_KEYSTORE_BASE64" | base64 -d > release.keystore
             export MINESHARE_KEYSTORE_PATH="$PWD/release.keystore"
-            ./gradlew :app:assembleRelease --console plain
+            bash ./gradlew :app:assembleRelease --console plain
             cp app/build/outputs/apk/release/app-release.apk "../artifacts/MineShare_${MINESHARE_VERSION_NAME}_android.apk"
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 not set; publishing debug-signed APK"
-            ./gradlew :app:assembleDebug --console plain
+            bash ./gradlew :app:assembleDebug --console plain
             cp app/build/outputs/apk/debug/app-debug.apk "../artifacts/MineShare_${MINESHARE_VERSION_NAME}_android-debug.apk"
           fi
           cd ../artifacts

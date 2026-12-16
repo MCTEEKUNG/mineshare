@@ -163,7 +163,7 @@ jobs:
 
       - name: Run Android unit tests and lint
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --console plain
+        run: bash ./gradlew :app:testDebugUnitTest :app:lintDebug --console plain
 
   android-native:
     name: android / native JNI + APK
@@ -200,4 +200,4 @@ jobs:
 
       - name: Assemble debug APK
         working-directory: android
-        run: ./gradlew :app:assembleDebug --console plain
+        run: bash ./gradlew :app:assembleDebug --console plain
