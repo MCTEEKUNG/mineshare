@@ -11,8 +11,8 @@ android {
         applicationId = "com.mineshare.mobile"
         minSdk = 34
         targetSdk = 37
-        versionCode = (System.getenv("MINESHARE_VERSION_CODE")?.toIntOrNull()) ?: 36
-        versionName = System.getenv("MINESHARE_VERSION_NAME") ?: "0.0.36"
+        versionCode = (System.getenv("MINESHARE_VERSION_CODE")?.toIntOrNull()) ?: 37
+        versionName = System.getenv("MINESHARE_VERSION_NAME") ?: "0.0.37"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

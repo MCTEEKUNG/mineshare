@@ -111,6 +111,16 @@ pub(super) fn enter_remote(entry_lateral: i32) {
     request_keyboard_hook_refresh();
     touchpad::set_capture_anchor(ax, ay);
     set_touchpad_gesture_capture(true);
+    // `force_exit_remote()` may have raced `set_touchpad_gesture_capture(true)`.
+    // Only hide the source cursor if we still own Remote mode; otherwise undo
+    // the touchpad capture claim and leave the local cursor visible.
+    if CURSOR_MODE.load(Ordering::Acquire) != MODE_REMOTE {
+        set_touchpad_gesture_capture(false);
+        restore_source_cursor();
+        wake_motion_flush_watchdog();
+        debug!("enter_remote aborted — exited before cursor hide completed");
+        return;
+    }
     hide_source_cursor();
     wake_motion_flush_watchdog();
     info!(
@@ -120,14 +130,45 @@ pub(super) fn enter_remote(entry_lateral: i32) {
         "cursor → remote"
     );
     // Teardown may have raced the native cursor/foreground calls above.
-    if !crate::peer_session_ready() || crate::is_input_locked() {
+    if CURSOR_MODE.load(Ordering::Acquire) == MODE_REMOTE
+        && (!crate::peer_session_ready() || crate::is_input_locked())
+    {
         force_exit_remote();
     }
 }
 
-pub(super) fn local_restore_position(
+pub(super) fn local_restore_position_with_inset(
     side: crate::PeerSide,
     (left, top, right, bottom): (i32, i32, i32, i32),
+    restore_lateral: i32,
+    inset: i32,
+) -> (i32, i32) {
+    let max_x = (right - left).max(0) / 2;
+    let max_y = (bottom - top).max(0) / 2;
+    match side {
+        crate::PeerSide::Right => (
+            right - inset.clamp(1, max_x.max(1)),
+            restore_lateral.clamp(top, bottom),
+        ),
+        crate::PeerSide::Left => (
+            left + inset.clamp(1, max_x.max(1)),
+            restore_lateral.clamp(top, bottom),
+        ),
+        crate::PeerSide::Top => (
+            restore_lateral.clamp(left, right),
+            top + inset.clamp(1, max_y.max(1)),
+        ),
+        crate::PeerSide::Bottom => (
+            restore_lateral.clamp(left, right),
+            bottom - inset.clamp(1, max_y.max(1)),
+        ),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn local_restore_position(
+    side: crate::PeerSide,
+    bounds: (i32, i32, i32, i32),
     restore_lateral: i32,
 ) -> (i32, i32) {
     // Restore one pixel inside the edge that faces the peer
@@ -135,17 +176,12 @@ pub(super) fn local_restore_position(
     // edge to leave Remote. The inset re-arms edge detection even when a
     // fullscreen surface hides the cursor: the next outward hardware report
     // can still produce an inside→edge transition instead of a dead 0→0.
-    match side {
-        crate::PeerSide::Right => (right - 1, restore_lateral.clamp(top, bottom)),
-        crate::PeerSide::Left => (left + 1, restore_lateral.clamp(top, bottom)),
-        crate::PeerSide::Top => (restore_lateral.clamp(left, right), top + 1),
-        crate::PeerSide::Bottom => (restore_lateral.clamp(left, right), bottom - 1),
-    }
+    local_restore_position_with_inset(side, bounds, restore_lateral, 1)
 }
 
-pub(super) fn exit_remote(restore_lateral: i32) {
+fn exit_remote_with_inset(restore_lateral: i32, inset: i32) {
     let (restore_x, restore_y) =
-        local_restore_position(crate::peer_side(), bounds(), restore_lateral);
+        local_restore_position_with_inset(crate::peer_side(), bounds(), restore_lateral, inset);
     unsafe {
         let _ = SetCursorPos(restore_x, restore_y);
     }
@@ -155,9 +191,13 @@ pub(super) fn exit_remote(restore_lateral: i32) {
     set_touchpad_gesture_capture(false);
     restore_source_cursor();
     wake_motion_flush_watchdog();
-    info!(restore = ?(restore_x, restore_y), "cursor → local");
+    info!(restore = ?(restore_x, restore_y), inset, "cursor → local");
     crate::end_local_control();
     crate::fire_remote_event(crate::RemoteEvent::Exited);
+}
+
+pub(super) fn exit_remote(restore_lateral: i32) {
+    exit_remote_with_inset(restore_lateral, 1);
 }
 
 pub(super) fn crossed_peer_edge(
@@ -229,6 +269,8 @@ pub(crate) fn reset_forwarded_keyboard_latches() {
     touchpad::reset_forwarded_keyboard_latches();
 }
 
+pub(super) const FORCED_EXIT_EDGE_INSET_PX: i32 = 24;
+
 pub fn force_exit_remote() {
     if CURSOR_MODE.load(Ordering::Acquire) == MODE_REMOTE {
         let (left, top, right, bottom) = bounds();
@@ -237,6 +279,6 @@ pub fn force_exit_remote() {
             crate::PeerSide::Top | crate::PeerSide::Bottom => (left + right) / 2,
         };
         info!("force_exit_remote — peer asked us to release");
-        exit_remote(restore_lateral);
+        exit_remote_with_inset(restore_lateral, FORCED_EXIT_EDGE_INSET_PX);
     }
 }

@@ -518,6 +518,47 @@ fn local_restore_rearms_the_peer_edge_while_cursor_is_hidden() {
 }
 
 #[test]
+fn forced_exit_restore_backs_away_from_peer_edge() {
+    let bounds = (0, 0, 2879, 1799);
+    assert_eq!(
+        local_restore_position_with_inset(
+            crate::PeerSide::Right,
+            bounds,
+            899,
+            FORCED_EXIT_EDGE_INSET_PX,
+        ),
+        (2879 - FORCED_EXIT_EDGE_INSET_PX, 899),
+    );
+    assert_eq!(
+        local_restore_position_with_inset(
+            crate::PeerSide::Left,
+            bounds,
+            899,
+            FORCED_EXIT_EDGE_INSET_PX,
+        ),
+        (FORCED_EXIT_EDGE_INSET_PX, 899),
+    );
+    assert_eq!(
+        local_restore_position_with_inset(
+            crate::PeerSide::Top,
+            bounds,
+            1440,
+            FORCED_EXIT_EDGE_INSET_PX,
+        ),
+        (1440, FORCED_EXIT_EDGE_INSET_PX),
+    );
+    assert_eq!(
+        local_restore_position_with_inset(
+            crate::PeerSide::Bottom,
+            bounds,
+            1440,
+            FORCED_EXIT_EDGE_INSET_PX,
+        ),
+        (1440, 1799 - FORCED_EXIT_EDGE_INSET_PX),
+    );
+}
+
+#[test]
 fn hidden_cursor_alone_does_not_trigger_game_lock() {
     assert!(
         !should_avoid_game_cursor_warp(true, false, false, true),
