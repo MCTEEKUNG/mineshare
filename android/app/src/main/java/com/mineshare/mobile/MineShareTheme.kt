@@ -126,6 +126,3 @@ fun Modifier.surfacePanel(
 ): Modifier = clip(shape)
     .background(containerColor, shape)
     .border(1.dp, borderColor, shape)
-
-@Deprecated("Replaced by surfacePanel", ReplaceWith("surfacePanel(shape)"))
-fun Modifier.glass(shape: Shape = PanelShape, fill: Float = 0.07f): Modifier = surfacePanel(shape)

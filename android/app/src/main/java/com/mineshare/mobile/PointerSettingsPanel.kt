@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,16 +36,19 @@ fun PointerSettingsPanel() {
         Text("เคอร์เซอร์และการเลื่อน", style = MaterialTheme.typography.titleMedium)
         Text("ขนาด ${(options.size * 100).roundToInt()}% · ปรับสี รูปแบบ และความลื่นได้",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(onClick = { open = true }) { Text("ปรับแต่งเมาส์บน Android") }
+        OutlinedButton(onClick = { open = true }, shape = CircleShape) { Text("ปรับแต่งเมาส์บน Android") }
     }
     if (!open) return
-    AlertDialog(onDismissRequest = { open = false },
+    AlertDialog(
+        onDismissRequest = { open = false },
+        containerColor = MineShareTokens.Sidebar,
+        shape = PanelShape,
         title = { Text("ปรับแต่งเมาส์") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AndroidView(factory = { PointerArtwork(it).apply { preview = true } },
                     update = { it.options = options }, modifier = Modifier.fillMaxWidth().height(previewHeight)
-                        .glass(MaterialTheme.shapes.medium))
+                        .surfacePanel(RoundedCornerShape(16.dp), containerColor = MineShareTokens.Canvas, borderColor = MineShareTokens.Elevated))
                 Text("รูปแบบเคอร์เซอร์", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(PointerShape.ARROW to "ลูกศร", PointerShape.CIRCLE to "วงกลม", PointerShape.CROSSHAIR to "เป้า").forEach { (shape, label) ->
@@ -96,7 +100,10 @@ fun PointerSettingsPanel() {
         },
         confirmButton = { TextButton(onClick = { open = false }) { Text("เสร็จ") } },
         dismissButton = { TextButton(onClick = { reset = true }) { Text("คืนค่าเริ่มต้น") } })
-    if (reset) AlertDialog(onDismissRequest = { reset = false },
+    if (reset) AlertDialog(
+        onDismissRequest = { reset = false },
+        containerColor = MineShareTokens.Sidebar,
+        shape = PanelShape,
         title = { Text("คืนค่าเมาส์เริ่มต้น?") },
         text = { Text("ขนาด สี รูปแบบ และค่าการเลื่อนทั้งหมดจะกลับเป็นค่าเริ่มต้น") },
         confirmButton = { TextButton(onClick = { PointerPreferences.update(PointerOptions()); reset = false }) { Text("คืนค่าทั้งหมด") } },

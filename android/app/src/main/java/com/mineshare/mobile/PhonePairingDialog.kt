@@ -44,6 +44,8 @@ fun PhonePairingDialog(
     AlertDialog(
         modifier = Modifier.imePadding(),
         onDismissRequest = onCancel,
+        containerColor = MineShareTokens.Sidebar,
+        shape = PanelShape,
         title = { Text(when (kind) {
             "consent" -> "จับคู่กับ $deviceName?"
             "show_pin" -> "รหัสสำหรับ $deviceName"
