@@ -35,8 +35,17 @@ class AdaptiveLayoutTest {
         assertEquals(1, spec.gridColumns)
     }
 
-    @Test fun breakpointAt600DpSwitchesFromCompactToSidebar() {
-        assertEquals(DashboardLayoutMode.COMPACT, classifyDashboardLayout(599f, 800f).mode)
-        assertEquals(DashboardLayoutMode.EXPANDED_SIDEBAR, classifyDashboardLayout(600f, 800f).mode)
+    @Test fun breakpointAt600DpSwitchesToSidebarWithSingleColumnUntilWideEnough() {
+        val compact = classifyDashboardLayout(599f, 800f)
+        assertEquals(DashboardLayoutMode.COMPACT, compact.mode)
+        assertEquals(1, compact.gridColumns)
+
+        val narrowSidebar = classifyDashboardLayout(600f, 800f)
+        assertEquals(DashboardLayoutMode.EXPANDED_SIDEBAR, narrowSidebar.mode)
+        assertEquals(1, narrowSidebar.gridColumns)
+
+        val wideSidebar = classifyDashboardLayout(740f, 800f)
+        assertEquals(DashboardLayoutMode.EXPANDED_SIDEBAR, wideSidebar.mode)
+        assertEquals(2, wideSidebar.gridColumns)
     }
 }

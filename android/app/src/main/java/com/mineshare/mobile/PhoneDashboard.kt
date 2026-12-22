@@ -267,41 +267,110 @@ private fun DashboardSidebar(
                     )
                 }
             }
+        }
 
-            if (state.peers.any { it.inputActive } || state.sharingAudio || state.running || connected > 0 || state.paused) {
-                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MineShareTokens.Border)
-                if (state.peers.any { it.inputActive }) {
-                    SidebarActionButton(
-                        label = "หยุดควบคุม",
-                        description = "หยุดรับการควบคุมจากคอมพิวเตอร์",
-                        accent = true,
-                        onClick = { BridgeState.command("release_input") },
-                    )
+        if (state.peers.any { it.inputActive } || state.sharingAudio || state.running || connected > 0 || state.paused) {
+            HorizontalDivider(color = MineShareTokens.Border)
+            if (shallow) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.peers.any { it.inputActive }) {
+                        SidebarCompactActionButton(
+                            label = "หยุดควบคุม",
+                            description = "หยุดรับการควบคุมจากคอมพิวเตอร์",
+                            accent = true,
+                            onClick = { BridgeState.command("release_input") },
+                        )
+                    }
+                    if (state.sharingAudio) {
+                        SidebarCompactActionButton(
+                            label = "หยุดเสียง",
+                            description = "หยุดแชร์เสียงมือถือ",
+                            accent = false,
+                            onClick = stopAudio,
+                        )
+                    }
+                    if (state.paused) {
+                        Button(
+                            onClick = resume,
+                            shape = CircleShape,
+                            modifier = Modifier.heightIn(min = 44.dp),
+                        ) { Text("เชื่อมต่อต่อ", maxLines = 1) }
+                    } else if (state.running || connected > 0) {
+                        SidebarCompactActionButton(
+                            label = "พักเชื่อมต่อ",
+                            description = "พักการเชื่อมต่อทั้งหมด",
+                            accent = false,
+                            onClick = pause,
+                        )
+                    }
                 }
-                if (state.sharingAudio) {
-                    SidebarActionButton(
-                        label = "หยุดเสียง",
-                        description = "หยุดแชร์เสียงมือถือ",
-                        accent = false,
-                        onClick = stopAudio,
-                    )
-                }
-                if (state.paused) {
-                    Button(
-                        onClick = resume,
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                    ) { Text("เชื่อมต่อต่อ", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                } else if (state.running || connected > 0) {
-                    SidebarActionButton(
-                        label = "พักเชื่อมต่อ",
-                        description = "พักการเชื่อมต่อทั้งหมด",
-                        accent = false,
-                        onClick = pause,
-                    )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.peers.any { it.inputActive }) {
+                        SidebarActionButton(
+                            label = "หยุดควบคุม",
+                            description = "หยุดรับการควบคุมจากคอมพิวเตอร์",
+                            accent = true,
+                            onClick = { BridgeState.command("release_input") },
+                        )
+                    }
+                    if (state.sharingAudio) {
+                        SidebarActionButton(
+                            label = "หยุดเสียง",
+                            description = "หยุดแชร์เสียงมือถือ",
+                            accent = false,
+                            onClick = stopAudio,
+                        )
+                    }
+                    if (state.paused) {
+                        Button(
+                            onClick = resume,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        ) { Text("เชื่อมต่อต่อ", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    } else if (state.running || connected > 0) {
+                        SidebarActionButton(
+                            label = "พักเชื่อมต่อ",
+                            description = "พักการเชื่อมต่อทั้งหมด",
+                            accent = false,
+                            onClick = pause,
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SidebarCompactActionButton(
+    label: String,
+    description: String,
+    accent: Boolean,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = CircleShape,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (accent) MineShareTokens.Accent else MineShareTokens.ControlBorder,
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (accent) MineShareTokens.AccentSoft else Color.Transparent,
+            contentColor = if (accent) MineShareTokens.Accent else MineShareTokens.TextPrimary,
+        ),
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .semantics { contentDescription = description },
+    ) {
+        Text(label, maxLines = 1)
     }
 }
 
@@ -467,21 +536,6 @@ private fun DashboardContentList(
                         }
                         StatusPill(connectionLabel, statusDotColor)
                     }
-                    if (state.paused) {
-                        Button(
-                            onClick = resume,
-                            shape = CircleShape,
-                            modifier = Modifier.padding(top = 6.dp),
-                        ) { Text("เชื่อมต่อต่อ") }
-                    } else if (state.running || connected > 0) {
-                        OutlinedButton(
-                            onClick = pause,
-                            shape = CircleShape,
-                            modifier = Modifier.padding(top = 6.dp).semantics {
-                                contentDescription = "หยุดสัญญาณชั่วคราว ตัดการเชื่อมต่อทุกเครื่อง"
-                            },
-                        ) { Text("หยุดสัญญาณชั่วคราว") }
-                    }
                 }
             }
         }
@@ -522,9 +576,10 @@ private fun DashboardContentList(
                 }
                 val connectedPeers = state.peers.filter { it.connected }
                 if (connectedPeers.isNotEmpty()) {
-                    if (gridColumns > 1) {
+                    val peerColumns = minOf(gridColumns, connectedPeers.size)
+                    if (peerColumns > 1) {
                         item {
-                            AdaptiveCardGrid(connectedPeers, columns = gridColumns) { peer ->
+                            AdaptiveCardGrid(connectedPeers, columns = peerColumns) { peer ->
                                 DevicePanel(peer, state, share, pendingAudioPeerId, pendingAudioMessage, onForget)
                             }
                         }
@@ -817,12 +872,8 @@ private fun DevicePanel(
     forget: (PhonePeer) -> Unit,
 ) {
     DashboardPanel(borderColor = if (peer.inputActive) MineShareTokens.Accent.copy(alpha = 0.55f) else MineShareTokens.Hairline) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(peer.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
                     "${peer.os} · ${if (peer.connected) "เชื่อมต่อแล้ว" else if (peer.online) "อยู่ใกล้เคียง" else "ออฟไลน์"}",

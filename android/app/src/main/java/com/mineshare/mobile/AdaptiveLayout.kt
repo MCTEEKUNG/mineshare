@@ -37,22 +37,16 @@ fun classifyDashboardLayout(
             showDotGrid = false,
         )
     }
-    val columns = if (fontScale < 1.5f) 2 else 1
-    return if (heightDp < 480f) {
-        DashboardLayoutSpec(
-            mode = DashboardLayoutMode.SHALLOW_SIDEBAR,
-            sidebarWidthDp = 188,
-            gridColumns = columns,
-            showDotGrid = true,
-        )
-    } else {
-        DashboardLayoutSpec(
-            mode = DashboardLayoutMode.EXPANDED_SIDEBAR,
-            sidebarWidthDp = 220,
-            gridColumns = columns,
-            showDotGrid = true,
-        )
-    }
+    val shallow = heightDp < 480f
+    val sidebarWidthDp = if (shallow) 188 else 220
+    val contentWidthDp = widthDp - sidebarWidthDp
+    val columns = if (contentWidthDp >= 520f && fontScale < 1.5f) 2 else 1
+    return DashboardLayoutSpec(
+        mode = if (shallow) DashboardLayoutMode.SHALLOW_SIDEBAR else DashboardLayoutMode.EXPANDED_SIDEBAR,
+        sidebarWidthDp = sidebarWidthDp,
+        gridColumns = columns,
+        showDotGrid = true,
+    )
 }
 
 @Composable
