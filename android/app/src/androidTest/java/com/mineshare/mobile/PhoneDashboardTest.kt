@@ -255,4 +255,37 @@ class PhoneDashboardTest {
         compose.onNodeWithText("เสียงคอมพิวเตอร์ → มือถือ").assertIsDisplayed()
         compose.onNodeWithText("เสียงมือถือ → คอมพิวเตอร์").assertIsDisplayed()
     }
+
+    @Test fun unfoldedZFoldShowsSidebarAndTwoColumnDeviceCards() {
+        val desktop = laptop.copy(id = "fixture-pc", name = "Desktop PC")
+        compose.setContent {
+            MineShareTheme {
+                Box(Modifier.requiredSize(768.dp, 900.dp)) {
+                    PhoneDashboard(
+                        PhoneState(running = true, accessibility = true, peers = listOf(desktop, laptop)),
+                        connect = {}, share = {}, pause = {}, stopAudio = {}, accessibility = {}, rotate = { _, _ -> },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("dashboard-sidebar").assertIsDisplayed()
+        compose.onNodeWithTag("dashboard-bottom-bar").assertDoesNotExist()
+        val pcBounds = compose.onNodeWithText("Desktop PC").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val laptopBounds = compose.onNodeWithText("My laptop").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assert(kotlin.math.abs(pcBounds.top - laptopBounds.top) < 8f) { "Expected Desktop PC and My laptop on the same row" }
+        assert(pcBounds.right <= laptopBounds.left) { "Expected Desktop PC to the left of My laptop" }
+    }
+
+    @Test fun foldedCoverScreenShowsBottomBarAndHidesSidebar() {
+        compose.setContent {
+            Frame {
+                PhoneDashboard(
+                    PhoneState(running = true, accessibility = true, peers = listOf(laptop)),
+                    connect = {}, share = {}, pause = {}, stopAudio = {}, accessibility = {}, rotate = { _, _ -> },
+                )
+            }
+        }
+        compose.onNodeWithTag("dashboard-bottom-bar").assertIsDisplayed()
+        compose.onNodeWithTag("dashboard-sidebar").assertDoesNotExist()
+    }
 }
