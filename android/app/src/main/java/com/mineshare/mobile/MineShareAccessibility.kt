@@ -11,6 +11,7 @@ import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.FrameLayout
 import org.json.JSONObject
 
 /** Explicitly enabled by the phone owner; only authenticated native sessions reach accept(). */
@@ -18,6 +19,7 @@ class MineShareAccessibility : AccessibilityService() {
     companion object { @Volatile var instance: MineShareAccessibility? = null }
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var windows: WindowManager
+    private var cursorHost: FrameLayout? = null
     private var cursor: PointerArtwork? = null
     private var options = PointerOptions()
     private var visualX = 0f
@@ -68,8 +70,9 @@ class MineShareAccessibility : AccessibilityService() {
                     framePending = false
                 }
                 // Attach directly: the window must not depend on a frame callback arriving.
-                if (cursor?.isAttachedToWindow != true) {
-                    cursor?.let { runCatching { windows.removeViewImmediate(it) } }
+                if (cursorHost?.isAttachedToWindow != true) {
+                    cursorHost?.let { runCatching { windows.removeViewImmediate(it) } }
+                    cursorHost = null
                     cursor = null
                     renderCursor()
                 }
@@ -345,40 +348,67 @@ class MineShareAccessibility : AccessibilityService() {
 
     @android.annotation.SuppressLint("RtlHardcoded")
     private fun rebuildCursor() {
-        cursor?.let { runCatching { windows.removeViewImmediate(it) } }
+        cursorHost?.let { runCatching { windows.removeViewImmediate(it) } }
+        cursorHost = null
         cursor = null
         showCursor()
     }
 
     @android.annotation.SuppressLint("RtlHardcoded")
     private fun renderCursor() {
-      try {
-        var view = cursor
-        if (view == null) {
-            view = PointerArtwork(this).also { it.options = options }
-            cursor = view
-            android.util.Log.i("MineShareInput", "cursor window add at ${visualX.toInt()},${visualY.toInt()}")
-            windows.addView(view, WindowManager.LayoutParams(view.artworkWidth, view.artworkHeight,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                android.graphics.PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT })
+        try {
+            var host = cursorHost
+            var view = cursor
+            if (host == null || view == null) {
+                view = PointerArtwork(this).also { it.options = options }
+                host = FrameLayout(this).apply {
+                    isClickable = false
+                    isFocusable = false
+                    clipChildren = false
+                    clipToPadding = false
+                    addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            view.artworkWidth,
+                            view.artworkHeight,
+                            Gravity.TOP or Gravity.LEFT,
+                        ),
+                    )
+                }
+                cursorHost = host
+                cursor = view
+                android.util.Log.i("MineShareInput", "cursor host add at ${visualX.toInt()},${visualY.toInt()}")
+                windows.addView(
+                    host,
+                    WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        android.graphics.PixelFormat.TRANSLUCENT,
+                    ).apply { gravity = Gravity.TOP or Gravity.LEFT },
+                )
+            }
+            val childParams = view.layoutParams as FrameLayout.LayoutParams
+            if (childParams.width != view.artworkWidth || childParams.height != view.artworkHeight) {
+                childParams.width = view.artworkWidth
+                childParams.height = view.artworkHeight
+                view.layoutParams = childParams
+            }
+            val nextX = visualX - view.hotspotX
+            val nextY = visualY - view.hotspotY
+            if (view.translationX != nextX) view.translationX = nextX
+            if (view.translationY != nextY) view.translationY = nextY
+        } catch (error: RuntimeException) {
+            android.util.Log.w("MineShareInput", "cursor window needs reattachment", error)
+            cursorHost?.let { runCatching { windows.removeViewImmediate(it) } }
+            cursorHost = null
+            cursor = null
+            // The health check retries without giving up keyboard/mouse ownership.
         }
-        val params = view.layoutParams as WindowManager.LayoutParams
-        val nextX = (visualX - view.hotspotX).toInt()
-        val nextY = (visualY - view.hotspotY).toInt()
-        if (params.width == view.artworkWidth && params.height == view.artworkHeight && params.x == nextX && params.y == nextY) return
-        params.width = view.artworkWidth
-        params.height = view.artworkHeight
-        params.x = nextX
-        params.y = nextY
-        windows.updateViewLayout(view, params)
-    } catch (error: RuntimeException) {
-        android.util.Log.w("MineShareInput", "cursor window needs reattachment", error)
-        cursor?.let { runCatching { windows.removeViewImmediate(it) } }
-        cursor = null
-        // The health check retries without giving up keyboard/mouse ownership.
-      }
     }
 
     fun release() {
@@ -406,7 +436,8 @@ class MineShareAccessibility : AccessibilityService() {
         shortcutGeneration++
         shortcuts.reset()
         releaseKeys()
-        cursor?.let { runCatching { windows.removeView(it) } }
+        cursorHost?.let { runCatching { windows.removeView(it) } }
+        cursorHost = null
         cursor = null
     }
 

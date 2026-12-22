@@ -117,8 +117,44 @@ class BridgeService : Service() {
                         }
                         var event = NativeBridge.poll()
                         var count = 0
+                        var pendingMoveDevice: String? = null
+                        var pendingDx = 0.0
+                        var pendingDy = 0.0
+                        fun flushMove() {
+                            val device = pendingMoveDevice ?: return
+                            pendingMoveDevice = null
+                            val dx = pendingDx
+                            val dy = pendingDy
+                            pendingDx = 0.0
+                            pendingDy = 0.0
+                            if (dx != 0.0 || dy != 0.0) {
+                                runCatching {
+                                    handle(JSONObject()
+                                        .put("type", "input")
+                                        .put("kind", "move")
+                                        .put("device_id", device)
+                                        .put("dx", dx)
+                                        .put("dy", dy))
+                                }.onFailure {
+                                    BridgeState.error(it.message ?: "Could not update the connection.")
+                                    if (it is SecurityException) stopSelf()
+                                }
+                            }
+                        }
                         while (event != null && count < 64) {
-                            runCatching { handle(JSONObject(event)) }.onFailure {
+                            runCatching {
+                                val json = JSONObject(event)
+                                if (json.optString("type") == "input" && json.optString("kind") == "move") {
+                                    val device = json.optString("device_id")
+                                    if (pendingMoveDevice != null && pendingMoveDevice != device) flushMove()
+                                    pendingMoveDevice = device
+                                    pendingDx += json.optDouble("dx", 0.0)
+                                    pendingDy += json.optDouble("dy", 0.0)
+                                } else {
+                                    flushMove()
+                                    handle(json)
+                                }
+                            }.onFailure {
                                 BridgeState.error(it.message ?: "Could not update the connection.")
                                 if (it is SecurityException) stopSelf()
                             }
@@ -126,6 +162,7 @@ class BridgeService : Service() {
                             // Do not pop an event beyond this batch's budget.
                             if (count < 64) event = NativeBridge.poll()
                         }
+                        flushMove()
                         // Every ms of polling delay is added pointer latency: stay at 1 ms for a moment after
                         // any event (the mouse is moving), relax to 4 ms while connected and 24 ms when idle.
                         if (count > 0) lastEventAt = now
