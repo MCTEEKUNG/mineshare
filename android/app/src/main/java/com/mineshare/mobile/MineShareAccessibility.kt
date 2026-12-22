@@ -4,11 +4,13 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.res.Configuration
 import android.graphics.Path
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.Choreographer
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
@@ -360,7 +362,12 @@ class MineShareAccessibility : AccessibilityService() {
             var host = cursorHost
             var view = cursor
             if (host == null || view == null) {
-                view = PointerArtwork(this).also { it.options = options }
+                view = PointerArtwork(this).also {
+                    it.options = options
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        it.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                    }
+                }
                 host = FrameLayout(this).apply {
                     isClickable = false
                     isFocusable = false
@@ -392,6 +399,7 @@ class MineShareAccessibility : AccessibilityService() {
                     ).apply { gravity = Gravity.TOP or Gravity.LEFT },
                 )
             }
+            if (host.visibility != View.VISIBLE) host.visibility = View.VISIBLE
             val childParams = view.layoutParams as FrameLayout.LayoutParams
             if (childParams.width != view.artworkWidth || childParams.height != view.artworkHeight) {
                 childParams.width = view.artworkWidth
@@ -436,9 +444,7 @@ class MineShareAccessibility : AccessibilityService() {
         shortcutGeneration++
         shortcuts.reset()
         releaseKeys()
-        cursorHost?.let { runCatching { windows.removeView(it) } }
-        cursorHost = null
-        cursor = null
+        cursorHost?.visibility = View.GONE
     }
 
     private fun releaseKeys() {
@@ -461,6 +467,9 @@ class MineShareAccessibility : AccessibilityService() {
         BridgeState.command("release_input")
         release()
         if (::search.isInitialized) search.close()
+        cursorHost?.let { runCatching { windows.removeViewImmediate(it) } }
+        cursorHost = null
+        cursor = null
         instance = null
         BridgeState.state.value = BridgeState.state.value.copy(accessibility = false)
         super.onDestroy()
