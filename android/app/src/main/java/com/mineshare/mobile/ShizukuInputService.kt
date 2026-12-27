@@ -22,6 +22,8 @@ class ShizukuInputService : IShizukuInputService.Stub() {
 
     private val inputManager: Any?
     private val injectMethod: Method?
+    private val motionProps = arrayOf(MotionEvent.PointerProperties().apply { id = 0 })
+    private val motionCoords = arrayOf(MotionEvent.PointerCoords())
 
     init {
         val (mgr, method) = resolveInjector()
@@ -60,6 +62,7 @@ class ShizukuInputService : IShizukuInputService.Stub() {
         }
     }
 
+    @Synchronized
     override fun injectMotion(
         action: Int,
         actionButton: Int,
@@ -73,35 +76,29 @@ class ShizukuInputService : IShizukuInputService.Stub() {
     ) {
         val now = SystemClock.uptimeMillis()
         val effectiveDownTime = if (downTime > 0L) downTime else now
-        val props = arrayOf(
-            MotionEvent.PointerProperties().apply {
-                id = 0
-                toolType = if (source == InputDevice.SOURCE_MOUSE) {
-                    MotionEvent.TOOL_TYPE_MOUSE
-                } else {
-                    MotionEvent.TOOL_TYPE_FINGER
-                }
-            },
-        )
-        val coords = arrayOf(
-            MotionEvent.PointerCoords().apply {
-                this.x = x
-                this.y = y
-                pressure = if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_SCROLL) 0f else 1f
-                size = 1f
-                if (action == MotionEvent.ACTION_SCROLL) {
-                    setAxisValue(MotionEvent.AXIS_HSCROLL, hScroll)
-                    setAxisValue(MotionEvent.AXIS_VSCROLL, vScroll)
-                }
-            },
-        )
+        val prop = motionProps[0]
+        prop.toolType = if (source == InputDevice.SOURCE_MOUSE) {
+            MotionEvent.TOOL_TYPE_MOUSE
+        } else {
+            MotionEvent.TOOL_TYPE_FINGER
+        }
+        val coord = motionCoords[0]
+        coord.clear()
+        coord.x = x
+        coord.y = y
+        coord.pressure = if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_SCROLL) 0f else 1f
+        coord.size = 1f
+        if (action == MotionEvent.ACTION_SCROLL) {
+            coord.setAxisValue(MotionEvent.AXIS_HSCROLL, hScroll)
+            coord.setAxisValue(MotionEvent.AXIS_VSCROLL, vScroll)
+        }
         val event = MotionEvent.obtain(
             effectiveDownTime,
             now,
             action,
             1,
-            props,
-            coords,
+            motionProps,
+            motionCoords,
             0,
             buttonState,
             1f,

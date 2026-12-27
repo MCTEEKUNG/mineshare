@@ -128,9 +128,7 @@ class MainActivity : ComponentActivity() {
                         openAccessibilitySettings()
                     }
                 }
-                SolidCanvas {
-                    PhoneHome(state, ::requestStart, ::shareAudio)
-                }
+                PhoneHome(state, ::requestStart, ::shareAudio)
                 state.pairing?.let { PairingDialog(it, state.error) }
             }
         }

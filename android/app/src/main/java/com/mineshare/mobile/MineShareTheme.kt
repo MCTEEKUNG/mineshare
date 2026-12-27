@@ -13,10 +13,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 
 /** Desktop-aligned OLED black and matte neutral surface tokens (matches ui/src/index.css). */
@@ -99,18 +101,33 @@ fun SolidCanvas(
         modifier
             .fillMaxSize()
             .background(MineShareTokens.Canvas)
-            .drawBehind {
-                if (!showDotGrid) return@drawBehind
-                val spacing = 16.dp.toPx()
-                val radius = 1.dp.toPx()
-                var x = spacing / 2f
-                while (x < size.width) {
-                    var y = spacing / 2f
-                    while (y < size.height) {
-                        drawCircle(MineShareTokens.DotGrid, radius, Offset(x, y))
-                        y += spacing
+            .drawWithCache {
+                if (!showDotGrid) {
+                    onDrawBehind {}
+                } else {
+                    val spacing = 16.dp.toPx()
+                    val strokeWidth = 2.dp.toPx()
+                    val cols = ((size.width - spacing / 2f) / spacing).toInt().coerceAtLeast(0) + 1
+                    val rows = ((size.height - spacing / 2f) / spacing).toInt().coerceAtLeast(0) + 1
+                    val points = ArrayList<Offset>(cols * rows)
+                    var x = spacing / 2f
+                    while (x < size.width) {
+                        var y = spacing / 2f
+                        while (y < size.height) {
+                            points.add(Offset(x, y))
+                            y += spacing
+                        }
+                        x += spacing
                     }
-                    x += spacing
+                    onDrawBehind {
+                        drawPoints(
+                            points = points,
+                            pointMode = PointMode.Points,
+                            color = MineShareTokens.DotGrid,
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round,
+                        )
+                    }
                 }
             }
     ) {
