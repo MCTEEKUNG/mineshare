@@ -73,6 +73,7 @@ class ShizukuInputController(
     private var uhidScrollV = 0f
     private var uhidScrollH = 0f
     private var lastAppliedPointerSpeed: Int? = null
+    private var flipLanguage = false
     private var meta = 0
     private val heldKeys = mutableSetOf<Int>()
     private val shortcuts = PhoneShortcuts()
@@ -505,8 +506,9 @@ class ShizukuInputController(
         }
     }
 
-    private fun handleText(text: String) {
-        if (text.isEmpty()) return
+    private fun handleText(rawText: String) {
+        if (rawText.isEmpty()) return
+        val text = if (flipLanguage) ThaiKedmanee.flip(rawText) else rawText
         if (text.length == 1) {
             val mapped = ScanCodeMapper.mapAsciiChar(text[0])
             if (mapped != null) {
@@ -533,7 +535,19 @@ class ShizukuInputController(
                     PhoneAction.BACK -> tapKey(KeyEvent.KEYCODE_BACK)
                     PhoneAction.ROTATE -> toggleRotation(automatic = false)
                     PhoneAction.AUTO_ROTATE -> toggleRotation(automatic = true)
-                    PhoneAction.SWITCH_LANGUAGE -> tapKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH)
+                    PhoneAction.SWITCH_LANGUAGE -> {
+                        flipLanguage = !flipLanguage
+                        Log.i(TAG, "Alt+Shift language toggle flipLanguage=$flipLanguage")
+                        // Also toggle Samsung Keyboard / Android IME in sync.
+                        tapKey(KeyEvent.KEYCODE_SPACE, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+                        mainHandler.post {
+                            android.widget.Toast.makeText(
+                                context,
+                                if (flipLanguage) "สลับภาษาคีย์บอร์ด (TH ↔ EN)" else "ภาษาคีย์บอร์ดตามคอมพิวเตอร์",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
                     PhoneAction.SEARCH_APPS -> runCatching { remote?.openAppSearch() }
                         .onFailure { tapKey(KeyEvent.KEYCODE_SEARCH) }
                     PhoneAction.RECOVER_POINTER -> {
