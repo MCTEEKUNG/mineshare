@@ -40,6 +40,16 @@ class SharedMediaVolume(private val context: Context) {
             persist(true)
             manager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
             openSystemVolume()
+        } else if (remote && model.routed) {
+            val speakerLevel = current()
+            if (speakerLevel > 0) {
+                // Another app (e.g. TikTok) raised STREAM_MUSIC while sharing:
+                // keep the requested level for remote gain and re-mute the phone speaker.
+                model.setLevel(speakerLevel)
+                provider?.setCurrentVolume(model.level)
+                persist()
+                manager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            }
         } else if (!remote && model.routed) {
             session?.release()
             session = null
