@@ -950,31 +950,50 @@ private fun ControlPermissionPanel(
     accessibility: () -> Unit,
     shizuku: () -> Unit,
 ) {
-    val explanation = (if (blocking) "ตอนนี้เมาส์จากคอมพิวเตอร์ข้ามมาที่มือถือไม่ได้ " else "") +
-        if (state.shizukuAvailable) {
-            "ตรวจพบ Shizuku ทำงานอยู่ แตะเชื่อมต่อผ่าน Shizuku เพื่อคุมมือถือโดยไม่ต้องเปิด Accessibility (เหมาะกับแอปธนาคาร) หรือเปิดสิทธิ์ควบคุมแบบเดิม"
-        } else {
-            "ในหน้าการช่วยเหลือการเข้าถึง เลือก “ควบคุมด้วย MineShare” เปิดใช้งาน แล้วกลับมาที่นี่ เพื่อใช้เมาส์คลิกและคีย์บอร์ดพิมพ์บนมือถือ หากไม่พบ ให้ดูหมวดแอปที่ติดตั้งหรือแอปที่ดาวน์โหลด"
-        }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val shizukuLaunch = remember(context) {
+        runCatching { context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api") }.getOrNull()
+    }
+    val explanation = when {
+        state.shizukuAvailable ->
+            "ตรวจพบ Shizuku ทำงานอยู่ แตะเชื่อมต่อผ่าน Shizuku เพื่อคุมมือถือด้วยเมาส์เนทีฟโดยไม่ต้องเปิด Accessibility (แอปธนาคารไม่เตือน)"
+        shizukuLaunch != null ->
+            "บริการ Shizuku หยุดทำงานอยู่ (เช่น หลังถอดสาย USB หรือรีสตาร์ทเครื่อง) แตะเปิดแอป Shizuku แล้วกดเริ่มผ่าน Wireless debugging เพื่อใช้ต่อโดยไม่ต้องเปิด Accessibility"
+        else ->
+            "แนะนำให้ติดตั้ง Shizuku เพื่อคุมมือถือโดยไม่ต้องเปิด Accessibility (แอปธนาคารไม่เตือน) หรือใช้โหมด Accessibility สำรองด้านล่าง"
+    }
     DashboardPanel(borderColor = if (blocking) MineShareTokens.Accent.copy(alpha = 0.5f) else MineShareTokens.Hairline) {
         Text(
-            if (blocking) "เปิดการควบคุมมือถือก่อนใช้เมาส์" else "เปิดการควบคุมมือถือ",
+            when {
+                state.shizukuAvailable -> "เชื่อมต่อ Shizuku เพื่อใช้เมาส์"
+                shizukuLaunch != null -> "Shizuku หยุดทำงานอยู่"
+                blocking -> "เปิดการควบคุมมือถือก่อนใช้เมาส์"
+                else -> "เปิดการควบคุมมือถือ"
+            },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = if (blocking) MineShareTokens.Accent else MineShareTokens.TextPrimary,
         )
-        if (blocking) {
-            if (state.shizukuAvailable) {
-                Button(onClick = shizuku, shape = CircleShape) { Text("เชื่อมต่อผ่าน Shizuku") }
-            }
-            Button(onClick = accessibility, shape = CircleShape) { Text("เปิดสิทธิ์ควบคุม") }
-        }
         Text(explanation, color = MineShareTokens.TextMuted)
-        if (!blocking) {
-            if (state.shizukuAvailable) {
-                Button(onClick = shizuku, shape = CircleShape) { Text("เชื่อมต่อผ่าน Shizuku") }
-            }
-            OutlinedButton(onClick = accessibility, shape = CircleShape) { Text("เปิดสิทธิ์ควบคุม") }
+        if (state.shizukuAvailable) {
+            Button(
+                onClick = shizuku,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("เชื่อมต่อผ่าน Shizuku (แนะนำ)", fontWeight = FontWeight.Bold) }
+        } else if (shizukuLaunch != null) {
+            Button(
+                onClick = {
+                    runCatching {
+                        context.startActivity(shizukuLaunch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("เปิดแอป Shizuku เพื่อเริ่มบริการ", fontWeight = FontWeight.Bold) }
+        }
+        TextButton(onClick = accessibility, shape = CircleShape) {
+            Text("ใช้ Accessibility แทน (แอปธนาคารอาจเตือน)", color = MineShareTokens.TextMuted)
         }
     }
 }
