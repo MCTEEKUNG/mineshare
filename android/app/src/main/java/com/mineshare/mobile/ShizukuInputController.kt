@@ -114,12 +114,14 @@ class ShizukuInputController(
             moveScheduled = false
         }
         if (!controlled || (dx == 0f && dy == 0f)) return
-        val nextX = x + dx
-        val nextY = y + dy
+        val sdx = dx * options.sensitivity
+        val sdy = dy * options.sensitivity
+        val nextX = x + sdx
+        val nextY = y + sdy
         x = nextX.coerceIn(0f, width - 1f)
         y = nextY.coerceIn(0f, height - 1f)
         if (useUhidMouse) {
-            sendUhidMove(dx, dy)
+            sendUhidMove(sdx, sdy)
         } else {
             showCursor()
             if (down) {
@@ -158,7 +160,7 @@ class ShizukuInputController(
             .daemon(false)
             .processNameSuffix("shizuku_input")
             .debuggable(false)
-            .version(4)
+            .version(5)
     }
 
     private val connection = object : ServiceConnection {
@@ -171,6 +173,7 @@ class ShizukuInputController(
                 Log.i(TAG, "Bound ShizukuInputService uhidMouse=$uhid")
                 if (uhid) {
                     mainHandler.post { overlay.detachImmediate() }
+                    runCatching { svc.setSystemPointerSpeed(options.systemPointerSpeed) }
                 }
                 onStateChanged()
             }
@@ -281,8 +284,12 @@ class ShizukuInputController(
 
     override fun updatePointerOptions(value: PointerOptions) {
         handler.post {
+            val prevSpeed = options.systemPointerSpeed
             options = value.normalized()
             mainHandler.post { overlay.updateOptions(options) }
+            if (useUhidMouse && options.systemPointerSpeed != prevSpeed) {
+                runCatching { remote?.setSystemPointerSpeed(options.systemPointerSpeed) }
+            }
             if (!useUhidMouse) showCursor()
         }
     }
@@ -362,8 +369,8 @@ class ShizukuInputController(
                     releaseNow()
                 }
                 "move" -> if (controlled) {
-                    val dx = event.optDouble("dx").toFloat()
-                    val dy = event.optDouble("dy").toFloat()
+                    val dx = event.optDouble("dx").toFloat() * options.sensitivity
+                    val dy = event.optDouble("dy").toFloat() * options.sensitivity
                     val nextX = x + dx
                     val nextY = y + dy
                     x = nextX.coerceIn(0f, width - 1f)
@@ -394,8 +401,10 @@ class ShizukuInputController(
                     val dx = event.optDouble("dx").toFloat()
                     val dy = event.optDouble("dy").toFloat()
                     if (dx.isFinite() && dy.isFinite()) {
-                        val hScroll = -dx * options.scrollSpeed
-                        val vScroll = dy * options.scrollSpeed
+                        val hSign = if (options.invertScrollX) 1f else -1f
+                        val vSign = if (options.invertScrollY) -1f else 1f
+                        val hScroll = dx * hSign * options.scrollSpeed
+                        val vScroll = dy * vSign * options.scrollSpeed
                         if (useUhidMouse) {
                             sendUhidScroll(vScroll, hScroll)
                         } else {

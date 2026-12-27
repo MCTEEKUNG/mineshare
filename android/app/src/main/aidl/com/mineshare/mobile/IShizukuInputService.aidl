@@ -21,5 +21,6 @@ interface IShizukuInputService {
     oneway void uhidPark(int screenW, int screenH);
     oneway void uhidClose();
     oneway void expandNotifications();
+    oneway void setSystemPointerSpeed(int speed);
     void destroy();
 }

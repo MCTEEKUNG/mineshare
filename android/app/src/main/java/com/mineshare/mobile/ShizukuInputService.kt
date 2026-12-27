@@ -202,6 +202,13 @@ class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?
         }.onFailure { Log.w(TAG, "expandNotifications failed: ${it.message}") }
     }
 
+    override fun setSystemPointerSpeed(speed: Int) {
+        val clamped = speed.coerceIn(-7, 7)
+        runCatching {
+            Runtime.getRuntime().exec(arrayOf("settings", "put", "system", "pointer_speed", clamped.toString()))
+        }.onFailure { Log.w(TAG, "setSystemPointerSpeed failed: ${it.message}") }
+    }
+
     override fun destroy() {
         mainHandler.removeCallbacksAndMessages(null)
         uhidReady = false
