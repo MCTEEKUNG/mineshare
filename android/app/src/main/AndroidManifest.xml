@@ -28,6 +28,7 @@
             android:name=".TileQuickMenuActivity"
             android:exported="true"
             android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
             android:taskAffinity=""
             android:theme="@style/Theme.MineShare.QuickPanel">
             <intent-filter>
