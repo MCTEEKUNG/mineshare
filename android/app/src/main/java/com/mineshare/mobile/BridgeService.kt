@@ -88,6 +88,8 @@ class BridgeService : Service() {
     private var audio: AudioBridge? = null
     private var clipboard: ClipboardBridge? = null
     private var shizuku: ShizukuInputController? = null
+    private var eventThread: Thread? = null
+    @Volatile private var eventLoopRunning = false
     private var started = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -139,11 +141,12 @@ class BridgeService : Service() {
                     onStateChanged = { BridgeState.refreshInputState() },
                 ).also { it.start() }
                 BridgeState.refreshInputState()
-                scope.launch {
+                eventLoopRunning = true
+                eventThread = Thread({
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
                     var nextPermissionCheck = 0L
-                    var lastEventAt = 0L
                     val moveDelta = DoubleArray(2)
-                    while (isActive) {
+                    while (eventLoopRunning) {
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now >= nextPermissionCheck) {
                             nextPermissionCheck = now + 1000
@@ -154,31 +157,37 @@ class BridgeService : Service() {
                             }
                             if (BridgeState.state.value.sharingAudio && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) audio?.stopCapture()
                         }
-                        var count = 0
-                        while (count < 64) {
+                        var sumDx = 0f
+                        var sumDy = 0f
+                        var processed = 0
+                        while (processed < 128 && eventLoopRunning) {
                             val fastStatus = NativeBridge.pollFastMove(moveDelta)
                             if (fastStatus == 0) break
                             if (fastStatus == 1) {
-                                val dx = moveDelta[0].toFloat()
-                                val dy = moveDelta[1].toFloat()
-                                if (dx != 0f || dy != 0f) {
-                                    activeInputController()?.acceptMove(dx, dy)
-                                }
+                                sumDx += moveDelta[0].toFloat()
+                                sumDy += moveDelta[1].toFloat()
                             } else {
+                                if (sumDx != 0f || sumDy != 0f) {
+                                    activeInputController()?.acceptMove(sumDx, sumDy)
+                                    sumDx = 0f
+                                    sumDy = 0f
+                                }
                                 val event = NativeBridge.poll() ?: break
                                 runCatching { handle(JSONObject(event)) }.onFailure {
                                     BridgeState.error(it.message ?: "Could not update the connection.")
                                     if (it is SecurityException) stopSelf()
                                 }
                             }
-                            count++
+                            processed++
                         }
-                        // Every ms of polling delay is added pointer latency: stay at 1 ms for a moment after
-                        // any event (the mouse is moving), relax to 4 ms while connected and 24 ms when idle.
-                        if (count > 0) lastEventAt = now
-                        delay(if (count == 64 || now - lastEventAt < 300) 1 else if (BridgeState.state.value.peers.any { it.inputActive }) 4 else 24)
+                        if (sumDx != 0f || sumDy != 0f) {
+                            activeInputController()?.acceptMove(sumDx, sumDy)
+                        }
+                        if (processed == 0 && eventLoopRunning) {
+                            NativeBridge.waitEvent(250)
+                        }
                     }
-                }
+                }, "MineShareEventLoop").also { it.start() }
             }
             if (intent?.action == "capture") {
                 val data = intent.getParcelableExtra("data", Intent::class.java)
@@ -298,6 +307,7 @@ class BridgeService : Service() {
     }
 
     override fun onDestroy() {
+        eventLoopRunning = false
         shizuku?.stop()
         shizuku = null
         clipboard?.stop()
@@ -305,6 +315,8 @@ class BridgeService : Service() {
         audio?.close()
         scope.cancel()
         if (started) NativeBridge.stop()
+        eventThread?.let { runCatching { it.join(300) } }
+        eventThread = null
         started = false
         MineShareAccessibility.instance?.release()
         BridgeState.service = null

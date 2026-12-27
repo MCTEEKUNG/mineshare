@@ -7,10 +7,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use mineshare_core::DeviceId;
-use mineshare_input::{ForwardedInputState, InputEvent};
+use mineshare_input::{
+    ForwardedInputState, InputEvent, TOUCHPAD_CAP_ACTION_INJECT, TOUCHPAD_CAP_FRAME_INJECT,
+    TouchpadAction, TouchpadEvent,
+};
 use mineshare_net::{EncryptedSession, Initiator, Responder, TransportDomain};
 use mineshare_protocol::*;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -101,6 +104,8 @@ struct State {
     pending: Mutex<HashMap<u64, Pending>>,
     owner: Mutex<Option<String>>,
     events: Mutex<VecDeque<Value>>,
+    event_notify: Condvar,
+    touchpad: Mutex<TouchpadGestureState>,
     audio: Mutex<HashMap<String, VecDeque<Vec<f32>>>>,
     pcm: mpsc::Sender<Vec<f32>>,
     encoded: broadcast::Sender<AudioFrame>,
@@ -112,6 +117,113 @@ struct State {
     setup_cancel: watch::Sender<u64>,
     pairing_gate: tokio::sync::Mutex<()>,
     prompt: AtomicU64,
+}
+
+/// Cloneable wait handle so JNI can sleep on the event condvar without holding the global ENGINE mutex.
+#[derive(Clone)]
+pub struct EventWaiter(Arc<State>);
+
+impl EventWaiter {
+    pub fn wait(&self, timeout_ms: u64) -> bool {
+        let mut events = self.0.events.lock();
+        if !events.is_empty() {
+            return true;
+        }
+        if *self.0.stop.borrow() {
+            return false;
+        }
+        self.0
+            .event_notify
+            .wait_for(&mut events, Duration::from_millis(timeout_ms.clamp(1, 1000)));
+        !events.is_empty()
+    }
+}
+
+#[derive(Default)]
+struct TouchpadGestureState {
+    stream_id: u32,
+    fingers: u8,
+    start_x: f32,
+    start_y: f32,
+    last_x: f32,
+    last_y: f32,
+    triggered: bool,
+}
+
+impl TouchpadGestureState {
+    fn reset(&mut self) {
+        self.fingers = 0;
+        self.triggered = false;
+    }
+
+    fn on_frame(&mut self, event: TouchpadEvent) -> Option<Value> {
+        let TouchpadEvent::Frame {
+            stream_id,
+            count,
+            contacts,
+            terminal,
+        } = event
+        else {
+            return None;
+        };
+        if terminal || count < 2 {
+            self.reset();
+            return None;
+        }
+        let n = (count as usize).min(contacts.len());
+        let mut cx = 0.0f32;
+        let mut cy = 0.0f32;
+        for c in &contacts[..n] {
+            cx += c.x as f32;
+            cy += c.y as f32;
+        }
+        cx /= n as f32;
+        cy /= n as f32;
+
+        if self.stream_id != stream_id || self.fingers != count {
+            self.stream_id = stream_id;
+            self.fingers = count;
+            self.start_x = cx;
+            self.start_y = cy;
+            self.last_x = cx;
+            self.last_y = cy;
+            self.triggered = false;
+            return None;
+        }
+
+        if count == 2 {
+            let dx = (cx - self.last_x) / 3200.0;
+            let dy = -(cy - self.last_y) / 3200.0;
+            self.last_x = cx;
+            self.last_y = cy;
+            if dx.abs() > 0.002 || dy.abs() > 0.002 {
+                return Some(json!({"kind":"scroll","dx":dx,"dy":dy}));
+            }
+            return None;
+        }
+
+        if self.triggered {
+            return None;
+        }
+        let dx = cx - self.start_x;
+        let dy = cy - self.start_y;
+        const SWIPE_THRESHOLD: f32 = 4500.0;
+        if dx.abs() < SWIPE_THRESHOLD && dy.abs() < SWIPE_THRESHOLD {
+            return None;
+        }
+        self.triggered = true;
+        let horizontal = dx.abs() > dy.abs();
+        let action = match (count, horizontal, dx > 0.0, dy > 0.0) {
+            (3, false, _, false) => "recents",       // 3-finger swipe up
+            (3, false, _, true) => "home",           // 3-finger swipe down
+            (3, true, _, _) => "switch_app",         // 3-finger swipe left/right
+            (4, false, _, true) => "notifications",  // 4-finger swipe down (Quick Panel)
+            (4, false, _, false) => "home",          // 4-finger swipe up
+            (4, true, _, _) => "back",               // 4-finger swipe left/right
+            _ => return None,
+        };
+        Some(json!({"kind":"touchpad","action":action}))
+    }
 }
 
 /// A process-local engine, also usable in native transport integration tests.
@@ -177,6 +289,8 @@ impl Engine {
             pending: Mutex::new(HashMap::new()),
             owner: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
+            event_notify: Condvar::new(),
+            touchpad: Mutex::new(TouchpadGestureState::default()),
             audio: Mutex::new(HashMap::new()),
             pcm,
             encoded,
@@ -213,6 +327,9 @@ impl Engine {
     }
     pub fn poll(&self) -> Option<String> {
         self.state.events.lock().pop_front().map(|v| v.to_string())
+    }
+    pub fn waiter(&self) -> EventWaiter {
+        EventWaiter(self.state.clone())
     }
     #[cfg(test)]
     pub(crate) fn push_event_for_test(&self, value: Value) {
@@ -515,6 +632,7 @@ impl Drop for Engine {
         for peer in self.state.peers.lock().values() {
             peer.cancel.send_replace(true);
         }
+        self.state.event_notify.notify_all();
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_timeout(Duration::from_secs(1));
         }
@@ -553,11 +671,13 @@ impl State {
                 json!(last["dx"].as_i64().unwrap_or(0) + value["dx"].as_i64().unwrap_or(0));
             last["dy"] =
                 json!(last["dy"].as_i64().unwrap_or(0) + value["dy"].as_i64().unwrap_or(0));
+            self.event_notify.notify_one();
             return;
         }
         if events.len() >= EVENT_LIMIT {
             events.clear();
             events.push_back(json!({"type":"input","kind":"release"}));
+            self.event_notify.notify_one();
             drop(events);
             let owner = self.owner.lock().take();
             if let Some(id) = owner
@@ -568,6 +688,7 @@ impl State {
             return;
         }
         events.push_back(value);
+        self.event_notify.notify_one();
     }
     fn error(&self, error: impl std::fmt::Display) {
         self.event(json!({"type":"error","message":error.to_string()}));
@@ -1011,7 +1132,7 @@ async fn session_inner(
         daemon_version: version(),
         screen_w: state.width.load(Ordering::Acquire),
         screen_h: state.height.load(Ordering::Acquire),
-        touchpad_capabilities: 0,
+        touchpad_capabilities: TOUCHPAD_CAP_FRAME_INJECT | TOUCHPAD_CAP_ACTION_INJECT,
         capabilities: DeviceCapabilities {
             os: "android".into(),
             pointer: true,
@@ -1225,7 +1346,23 @@ fn input_event(state: &State, id: &str, event: InputEvent) {
         }
         InputEvent::Scroll { dx, dy } => json!({"kind":"scroll","dx":dx,"dy":dy}),
         InputEvent::Key { code, down } => json!({"kind":"key","code":code.0,"down":down}),
-        InputEvent::Touchpad(_) => return,
+        InputEvent::Touchpad(tp) => match tp {
+            TouchpadEvent::Action {
+                fingers: 3,
+                action: TouchpadAction::Tap,
+            } => json!({"kind":"touchpad","action":"recents"}),
+            TouchpadEvent::Action {
+                fingers: 4,
+                action: TouchpadAction::Tap,
+            } => json!({"kind":"touchpad","action":"back"}),
+            TouchpadEvent::Action { .. } => return,
+            frame @ TouchpadEvent::Frame { .. } => {
+                let Some(ev) = state.touchpad.lock().on_frame(frame) else {
+                    return;
+                };
+                ev
+            }
+        },
     };
     value["type"] = json!("input");
     value["device_id"] = json!(id);

@@ -36,12 +36,16 @@ class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?
     private val motionCoords = arrayOf(MotionEvent.PointerCoords())
     private val uhidAvailable: Boolean = UhidMouse.isAvailable()
     private val uhidMouse = UhidMouse()
+    @Volatile private var uhidReady = false
 
     init {
         val (mgr, method) = resolveInjector()
         inputManager = mgr
         injectMethod = method
-        Log.i(TAG, "ShizukuInputService ready=${mgr != null && method != null} uhid=$uhidAvailable")
+        if (uhidAvailable && uhidMouse.open()) {
+            uhidReady = true
+        }
+        Log.i(TAG, "ShizukuInputService ready=${mgr != null && method != null} uhid=$uhidAvailable opened=$uhidReady")
     }
 
     @SuppressLint("PrivateApi")
@@ -149,13 +153,17 @@ class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?
 
     override fun uhidOpen(screenW: Int, screenH: Int, entryX: Int, entryY: Int) {
         if (!uhidAvailable) return
-        if (uhidMouse.open()) {
-            // Give InputReader a brief moment to register the newly created HID device,
-            // then snap the hardware cursor to the entry edge.
+        val wasReady = uhidReady
+        if (!wasReady && uhidMouse.open()) {
+            uhidReady = true
             mainHandler.postDelayed({
                 uhidMouse.move(-screenW.coerceAtLeast(1), -screenH.coerceAtLeast(1))
                 uhidMouse.move(entryX, entryY)
             }, 60L)
+        } else if (wasReady) {
+            uhidMouse.setButtons(0)
+            uhidMouse.move(-screenW.coerceAtLeast(1), -screenH.coerceAtLeast(1))
+            uhidMouse.move(entryX, entryY)
         }
     }
 
@@ -174,13 +182,29 @@ class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?
         uhidMouse.scroll(vWheel, hWheel)
     }
 
+    override fun uhidPark(screenW: Int, screenH: Int) {
+        if (!uhidAvailable || !uhidReady) return
+        uhidMouse.setButtons(0)
+        // Park cursor off the bottom-right corner without tearing down the kernel HID device,
+        // eliminating 60-150ms InputReader re-enumeration stutter on every screen crossing.
+        uhidMouse.move(screenW.coerceAtLeast(1), screenH.coerceAtLeast(1))
+    }
+
     override fun uhidClose() {
         mainHandler.removeCallbacksAndMessages(null)
+        uhidReady = false
         uhidMouse.close()
+    }
+
+    override fun expandNotifications() {
+        runCatching {
+            Runtime.getRuntime().exec(arrayOf("cmd", "statusbar", "expand-notifications"))
+        }.onFailure { Log.w(TAG, "expandNotifications failed: ${it.message}") }
     }
 
     override fun destroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        uhidReady = false
         uhidMouse.close()
         exitProcess(0)
     }

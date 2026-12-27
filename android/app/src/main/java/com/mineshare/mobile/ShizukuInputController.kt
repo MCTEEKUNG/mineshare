@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -34,7 +36,9 @@ class ShizukuInputController(
 
     override val backend: InputBackend = InputBackend.SHIZUKU
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val inputThread = HandlerThread("MineShareShizukuInput", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
+    private val handler = Handler(inputThread.looper)
     private val windows = context.getSystemService(WindowManager::class.java)
     private val overlay = CursorOverlayController(
         context = context,
@@ -79,16 +83,18 @@ class ShizukuInputController(
                 val now = SystemClock.uptimeMillis()
                 if (framePending && now - framePostedAt > 250) {
                     Log.w(TAG, "cursor frame stalled ${now - framePostedAt} ms; reposting")
-                    Choreographer.getInstance().removeFrameCallback(cursorFrame)
+                    mainHandler.post { Choreographer.getInstance().removeFrameCallback(cursorFrame) }
                     framePending = false
                 }
-                if (!overlay.isAttached) {
-                    overlay.detachImmediate()
-                    overlay.render(visualX, visualY)
+                mainHandler.post {
+                    if (!overlay.isAttached) {
+                        overlay.detachImmediate()
+                        overlay.render(visualX, visualY)
+                    }
                 }
                 showCursor()
             }
-            handler.postDelayed(this, 500)
+            mainHandler.postDelayed(this, 500)
         }
     }
     private val moveLock = Any()
@@ -152,7 +158,7 @@ class ShizukuInputController(
             .daemon(false)
             .processNameSuffix("shizuku_input")
             .debuggable(false)
-            .version(3)
+            .version(4)
     }
 
     private val connection = object : ServiceConnection {
@@ -164,7 +170,7 @@ class ShizukuInputController(
                 useUhidMouse = uhid
                 Log.i(TAG, "Bound ShizukuInputService uhidMouse=$uhid")
                 if (uhid) {
-                    handler.post { overlay.detachImmediate() }
+                    mainHandler.post { overlay.detachImmediate() }
                 }
                 onStateChanged()
             }
@@ -207,7 +213,7 @@ class ShizukuInputController(
         overlay.updateOptions(options)
         peerSides.putAll(BridgeState.peerSides)
         refreshBounds()
-        handler.post(cursorHealth)
+        mainHandler.post(cursorHealth)
         runCatching {
             Shizuku.addBinderReceivedListenerSticky(binderReceived)
             Shizuku.addBinderDeadListener(binderDead)
@@ -253,28 +259,30 @@ class ShizukuInputController(
     }
 
     fun stop() {
-        handler.removeCallbacks(cursorHealth)
+        mainHandler.removeCallbacks(cursorHealth)
         release()
-        handler.post { overlay.detachImmediate() }
+        mainHandler.post { overlay.detachImmediate() }
         runCatching {
             Shizuku.removeBinderReceivedListener(binderReceived)
             Shizuku.removeBinderDeadListener(binderDead)
             Shizuku.removeRequestPermissionResultListener(permissionListener)
         }
         if (bound) {
+            runCatching { remote?.uhidClose() }
             runCatching { remote?.destroy() }
             runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
             bound = false
         }
         remote = null
         useUhidMouse = false
+        inputThread.quitSafely()
         onStateChanged()
     }
 
     override fun updatePointerOptions(value: PointerOptions) {
         handler.post {
             options = value.normalized()
-            overlay.updateOptions(options)
+            mainHandler.post { overlay.updateOptions(options) }
             if (!useUhidMouse) showCursor()
         }
     }
@@ -341,11 +349,11 @@ class ShizukuInputController(
                             .onFailure {
                                 Log.w(TAG, "uhidOpen failed; falling back to overlay: ${it.message}")
                                 useUhidMouse = false
-                                overlay.render(visualX, visualY)
+                                mainHandler.post { overlay.render(visualX, visualY) }
                                 showCursor()
                             }
                     } else {
-                        overlay.render(visualX, visualY)
+                        mainHandler.post { overlay.render(visualX, visualY) }
                         showCursor()
                     }
                 }
@@ -397,6 +405,25 @@ class ShizukuInputController(
                 }
                 "text" -> if (controlled) handleText(event.optString("text"))
                 "key" -> if (controlled) handleKey(event.optInt("code"), event.optBoolean("down"))
+                "touchpad" -> if (controlled) handleTouchpadAction(event.optString("action"))
+            }
+        }
+    }
+
+    private fun handleTouchpadAction(action: String) {
+        when (action) {
+            "recents" -> tapKey(KeyEvent.KEYCODE_APP_SWITCH)
+            "home" -> tapKey(KeyEvent.KEYCODE_HOME)
+            "back" -> tapKey(KeyEvent.KEYCODE_BACK)
+            "notifications" -> runCatching { remote?.expandNotifications() }
+            "switch_app" -> {
+                val generation = ++shortcutGeneration
+                tapKey(KeyEvent.KEYCODE_APP_SWITCH)
+                handler.postDelayed({
+                    if (controlled && shortcutGeneration == generation) {
+                        tapKey(KeyEvent.KEYCODE_APP_SWITCH)
+                    }
+                }, 160)
             }
         }
     }
@@ -476,7 +503,7 @@ class ShizukuInputController(
                         if (useUhidMouse) {
                             runCatching { remote?.uhidOpen(width, height, x.toInt(), y.toInt()) }
                         } else {
-                            overlay.detachImmediate()
+                            mainHandler.post { overlay.detachImmediate() }
                             showCursor()
                         }
                     }
@@ -536,7 +563,7 @@ class ShizukuInputController(
         if (!framePending) {
             framePending = true
             framePostedAt = SystemClock.uptimeMillis()
-            Choreographer.getInstance().postFrameCallback(cursorFrame)
+            mainHandler.post { Choreographer.getInstance().postFrameCallback(cursorFrame) }
         }
     }
 
@@ -572,16 +599,18 @@ class ShizukuInputController(
         }
         handler.removeCallbacks(flushMoveRunnable)
         endTouchContact()
-        Choreographer.getInstance().removeFrameCallback(cursorFrame)
+        mainHandler.post {
+            Choreographer.getInstance().removeFrameCallback(cursorFrame)
+            overlay.hide()
+        }
         framePending = false
         shortcutGeneration++
         shortcuts.reset()
         releaseKeys()
         if (useUhidMouse) {
             uhidButtons = 0
-            runCatching { remote?.uhidClose() }
+            runCatching { remote?.uhidPark(width, height) }
         }
-        overlay.hide()
     }
 
     private fun sendUhidMove(dx: Float, dy: Float) {
@@ -597,10 +626,20 @@ class ShizukuInputController(
     }
 
     private fun sendUhidScroll(vScroll: Float, hScroll: Float) {
-        uhidScrollV += vScroll
-        uhidScrollH += hScroll
-        val iv = uhidScrollV.toInt()
-        val ih = uhidScrollH.toInt()
+        // Laptop Precision Touchpad emits small fractional deltas (e.g. 0.15-0.35/frame);
+        // scale 2x and emit at >=0.45 detent so 2-finger scrolling feels immediate instead of dead.
+        uhidScrollV += vScroll * 2f
+        uhidScrollH += hScroll * 2f
+        val iv = when {
+            uhidScrollV >= 0.45f -> uhidScrollV.toInt().coerceAtLeast(1)
+            uhidScrollV <= -0.45f -> uhidScrollV.toInt().coerceAtMost(-1)
+            else -> 0
+        }
+        val ih = when {
+            uhidScrollH >= 0.45f -> uhidScrollH.toInt().coerceAtLeast(1)
+            uhidScrollH <= -0.45f -> uhidScrollH.toInt().coerceAtMost(-1)
+            else -> 0
+        }
         if (iv == 0 && ih == 0) return
         uhidScrollV -= iv
         uhidScrollH -= ih

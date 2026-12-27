@@ -113,6 +113,23 @@ pub extern "system" fn Java_com_mineshare_mobile_NativeBridge_sendPcm(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_mineshare_mobile_NativeBridge_waitEvent(
+    _env: JNIEnv,
+    _class: JClass,
+    timeout_ms: jint,
+) -> jint {
+    let waiter = ENGINE.lock().as_ref().map(Engine::waiter);
+    let Some(waiter) = waiter else {
+        return 0;
+    };
+    if waiter.wait(timeout_ms.max(1) as u64) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_mineshare_mobile_NativeBridge_pollFastMove(
     mut env: JNIEnv,
     _class: JClass,

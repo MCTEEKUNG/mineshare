@@ -13,6 +13,7 @@ object NativeBridge {
     external fun stop()
     external fun command(json: String)
     external fun poll(): String?
+    external fun waitEvent(timeoutMs: Int): Int
     external fun pollFastMove(out: DoubleArray): Int
     external fun sendPcm(samples: FloatArray)
     external fun pollAudio(): FloatArray?

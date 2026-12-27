@@ -18,6 +18,8 @@ interface IShizukuInputService {
     oneway void uhidMove(int dx, int dy);
     oneway void uhidButtons(int buttonMask);
     oneway void uhidScroll(int vWheel, int hWheel);
+    oneway void uhidPark(int screenW, int screenH);
     oneway void uhidClose();
+    oneway void expandNotifications();
     void destroy();
 }
