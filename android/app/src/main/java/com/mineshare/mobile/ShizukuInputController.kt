@@ -66,6 +66,44 @@ class ShizukuInputController(
     private var returnEdge = "left"
     private var framePending = false
     private var lastFrame = 0L
+    private val moveLock = Any()
+    private var pendingMoveDx = 0f
+    private var pendingMoveDy = 0f
+    private var moveScheduled = false
+    private val flushMoveRunnable = Runnable { drainPendingMove() }
+
+    private fun drainPendingMove() {
+        val dx: Float
+        val dy: Float
+        synchronized(moveLock) {
+            dx = pendingMoveDx
+            dy = pendingMoveDy
+            pendingMoveDx = 0f
+            pendingMoveDy = 0f
+            moveScheduled = false
+        }
+        if (!controlled || (dx == 0f && dy == 0f)) return
+        val nextX = x + dx
+        val nextY = y + dy
+        x = nextX.coerceIn(0f, width - 1f)
+        y = nextY.coerceIn(0f, height - 1f)
+        showCursor()
+        if (down) {
+            injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+        }
+        val crossing = when (returnEdge) {
+            "left" -> nextX < -8
+            "right" -> nextX > width + 8
+            "top" -> nextY < -8
+            "bottom" -> nextY > height + 8
+            else -> false
+        }
+        if (!down && crossing) {
+            Log.i(TAG, "return_edge=$returnEdge position=$x,$y")
+            BridgeState.command("release_input")
+            releaseNow()
+        }
+    }
 
     private val cursorFrame = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -220,33 +258,20 @@ class ShizukuInputController(
     }
 
     override fun acceptMove(dx: Float, dy: Float) {
-        handler.post {
-            if (!controlled) return@post
-            val nextX = x + dx
-            val nextY = y + dy
-            x = nextX.coerceIn(0f, width - 1f)
-            y = nextY.coerceIn(0f, height - 1f)
-            showCursor()
-            if (down) {
-                injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
-            }
-            val crossing = when (returnEdge) {
-                "left" -> nextX < -8
-                "right" -> nextX > width + 8
-                "top" -> nextY < -8
-                "bottom" -> nextY > height + 8
-                else -> false
-            }
-            if (!down && crossing) {
-                Log.i(TAG, "return_edge=$returnEdge position=$x,$y")
-                BridgeState.command("release_input")
-                releaseNow()
-            }
+        val shouldPost: Boolean
+        synchronized(moveLock) {
+            pendingMoveDx += dx
+            pendingMoveDy += dy
+            shouldPost = !moveScheduled
+            if (shouldPost) moveScheduled = true
         }
+        if (shouldPost) handler.post(flushMoveRunnable)
     }
 
     override fun accept(event: JSONObject) {
         handler.post {
+            // Preserve strict ordering: flush any coalesced move before click/key/release.
+            drainPendingMove()
             when (event.optString("kind")) {
                 "peer_side" -> peerSides[event.optString("device_id")] =
                     event.optString("side", event.optString("peer_side", "left")).lowercase()
@@ -449,6 +474,12 @@ class ShizukuInputController(
 
     private fun releaseNow() {
         controlled = false
+        synchronized(moveLock) {
+            pendingMoveDx = 0f
+            pendingMoveDy = 0f
+            moveScheduled = false
+        }
+        handler.removeCallbacks(flushMoveRunnable)
         endTouchContact()
         Choreographer.getInstance().removeFrameCallback(cursorFrame)
         framePending = false
