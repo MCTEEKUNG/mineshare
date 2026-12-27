@@ -8,8 +8,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 use mineshare_core::DeviceId;
 use mineshare_input::{
-    ForwardedInputState, InputEvent, TOUCHPAD_CAP_ACTION_INJECT, TOUCHPAD_CAP_FRAME_INJECT,
-    TouchpadAction, TouchpadEvent,
+    ForwardedInputState, InputEvent, RECEIVER_EDGE_CAPABILITY, TOUCHPAD_CAP_ACTION_INJECT,
+    TOUCHPAD_CAP_FRAME_INJECT, TouchpadAction, TouchpadEvent,
 };
 use mineshare_net::{EncryptedSession, Initiator, Responder, TransportDomain};
 use mineshare_protocol::*;
@@ -1148,6 +1148,7 @@ async fn session_inner(
         screen_h: state.height.load(Ordering::Acquire),
         touchpad_capabilities: TOUCHPAD_CAP_FRAME_INJECT
             | TOUCHPAD_CAP_ACTION_INJECT
+            | RECEIVER_EDGE_CAPABILITY
             | STAGED_PASTE_CAPABILITY
             | CLIPBOARD_PNG_CAPABILITY,
         capabilities: DeviceCapabilities {

@@ -32,8 +32,8 @@ class ShizukuInputController(
     companion object {
         private const val TAG = "MineShareShizuku"
         const val PERMISSION_REQUEST_CODE = 4201
-        private const val EXIT_OVERSHOOT_PX = 18f
-        private const val ENTRY_GRACE_MS = 120L
+        private const val EXIT_OVERSHOOT_PX = 48f
+        private const val ENTRY_GRACE_MS = 180L
     }
 
     override val backend: InputBackend = InputBackend.SHIZUKU
