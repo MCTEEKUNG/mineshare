@@ -1,124 +1,331 @@
-import {AbsoluteFill, CanvasImage, Easing, Interactive, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
-import {CuteDeveloper} from './CuteDeveloper';
+import { AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import appIcon from "../../../ui/src/assets/mineshare-app-icon.svg";
+import androidMark from "../../../docs/media/os/android.svg";
+import { Desktop } from "./Desktop";
+import { Galaxy } from "./Galaxy";
+import { Finishes, Hardware } from "./Hardware";
+import {
+  type Device,
+  linuxClick,
+  pointer,
+  pose,
+  search,
+  sizes,
+  tween,
+  visible,
+  windowsClick,
+} from "./motion";
 
-const gold = '#bd9653';
-const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
-const ease = {...clamp, easing: Easing.bezier(0.22, 1, 0.36, 1)};
-
-const DeskStoryInner = () => {
-  const frame = useCurrentFrame();
-  const {fps, width} = useVideoConfig();
-  const s = frame / fps;
-  const arrival = interpolate(s, [0.3, 2.7], [0, 1], ease);
-  const placed = interpolate(s, [2.5, 4.1], [0, 1], ease);
-  const lit = interpolate(s, [4.1, 5.1], [0, 1], clamp);
-  const app = interpolate(s, [4.8, 5.6], [0, 1], ease);
-  const headphones = interpolate(s, [9.7, 10.6], [0, 1], ease);
-  const hx = interpolate(headphones, [0, 1], [995, 640]);
-  const hy = interpolate(headphones, [0, 1], [452, 565]);
-  const cx = interpolate(s, [0, 6.8, 7.7, 8.2, 9.6, 12.2, 13.6, 14.1, 15.5, 18], [850, 850, 728, 680, 540, 540, 680, 728, 850, 850], ease);
-  const cy = interpolate(s, [0, 6.8, 9.6, 12.2, 15.5, 18], [335, 335, 380, 380, 335, 335], ease);
-  const laptopFocused = cx < 700 && s > 7.7;
-  const title = s < 2.5 ? 'Long day. Less friction.' : s < 5.8 ? 'Set it down. Stay connected.' : s < 12 ? 'One cursor. Two computers.' : 'Keep your setup. Lose the switching.';
-  const subtitle = s < 5.8 ? 'Your laptop joins the desk. Your peripherals stay put.' : 'Keyboard, mouse and headset stay wired to the PC.';
-  const typed = 'Hello from the PC keyboard.'.slice(0, Math.max(0, Math.floor((s - 9.3) * 13)));
-
-  return <AbsoluteFill style={{background: '#f6f3eb', color: '#292a2d', fontFamily: 'Segoe UI, Arial, sans-serif', opacity:interpolate(s,[0,.4,17.4,18],[0,1,1,0],clamp)}}>
-    {/* Scale the authored vector scene, not a previously rendered bitmap. */}
-    <div style={{position:'absolute', width:1280, height:720, left:0, top:0, scale:width/1280, transformOrigin:'top left'}}>
-    <div style={{position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 65% 65%, #e8ddc4 0%, transparent 60%)'}} />
-    <CanvasImage src={staticFile('mineshare-logo.png')} style={{position:'absolute', left:62, top:38, width:48, height:48, borderRadius:12}} />
-    <div style={{position:'absolute', left:124, top:43, fontWeight:650, fontSize:29, letterSpacing:-1}}>MineShare</div>
-    <div style={{position:'absolute', right:65, top:50, color:'#786a51', fontSize:16, letterSpacing:3}}>ONE SETUP. SEAMLESS CONTROL.</div>
-    <div style={{position:'absolute', left:64, top:110, fontSize:56, fontWeight:620, letterSpacing:-2.5}}>{title}</div>
-    <div style={{position:'absolute', left:67, top:184, fontSize:24, color:'#78746d'}}>{subtitle}</div>
-    {/* Clip camera movement to the desk: titles and footer remain stationary. */}
-    <div style={{position:'absolute', left:0, top:225, width:1280, height:425, overflow:'hidden'}}>
-    <svg viewBox="0 0 1280 720" style={{position:'absolute', left:0, top:-225, width:1280, height:720,
-      transformOrigin:'710px 300px',
-      scale:interpolate(s,[6.35,7.4,10.5,11.6],[1,1.32,1.32,1],ease)}}>
-      <defs>
-        <linearGradient id="desktop" x2="1" y2="1"><stop stopColor="#203f65"/><stop offset="1" stopColor="#7290b1"/></linearGradient>
-        <linearGradient id="laptop" x2="1" y2="1"><stop stopColor="#194d87"/><stop offset="1" stopColor="#67a9d8"/></linearGradient>
-      </defs>
-      <ellipse cx="724" cy="615" rx="480" ry="20" fill="#e7dfd0"/>
-      <path d="M343 489h795l49 57H303z" fill="#dccbb2"/>
-      <rect x="303" y="546" width="884" height="28" rx="5" fill="#bba383"/>
-      <path d="M339 573v73m807-73v73" stroke="#89765c" strokeWidth="14"/>
-      <path d="M862 435v50m-48 4h96" stroke="#4b5055" strokeWidth="12" strokeLinecap="round"/>
-      <rect x="718" y="263" width="289" height="182" rx="10" fill="#30353a"/>
-      <rect x="726" y="271" width="273" height="162" rx="4" fill="url(#desktop)"/>
-      <rect x="746" y="289" width="230" height="118" rx="6" fill="#f6f6f5"/>
-      <path d="M746 313h230" stroke="#e2e5e6"/><circle cx="758" cy="301" r="3" fill="#c5a36a"/>
-      <rect x="760" y="324" width="79" height="67" rx="5" fill="#dfe7e9"/>
-      <path d="M853 328h103m-103 15h78m-78 15h90" stroke="#c7cdce" strokeWidth="5" strokeLinecap="round"/>
-      <rect x="1053" y="332" width="94" height="205" rx="11" fill="#373d42"/>
-      <rect x="1066" y="346" width="68" height="145" rx="6" fill="#282e33"/>
-      <circle cx="1100" cy="368" r="8" fill="#56777d"/>
-      <circle cx="1100" cy="406" r="21" fill="none" stroke="#4a555c" strokeWidth="2"/>
-      <circle cx="1100" cy="456" r="21" fill="none" stroke="#4a555c" strokeWidth="2"/>
-      <circle cx="1100" cy="517" r="4" fill="#bda267"/>
-      <g opacity={placed} style={{translate:`0px ${interpolate(placed,[0,1],[-75,0])}px`}}>
-        <rect x="421" y="324" width="279" height="176" rx="11" fill="#70787f"/>
-        <rect x="430" y="333" width="261" height="157" rx="4" fill="#1f2934"/>
-        <rect x="430" y="333" width="261" height="157" rx="4" fill="url(#laptop)" opacity={lit}/>
-        <g opacity={app}>
-          <rect x="444" y="345" width="233" height="132" rx="5" fill="#faf8f1"/>
-          <rect x="444" y="345" width="48" height="132" rx="5" fill="#ede8da"/>
-          <text x="459" y="370" fontSize="19" fill={gold} fontWeight="bold">M</text>
-          <path d="M454 388h26m-26 12h20m-20 12h23" stroke="#c8bea8" strokeWidth="3" strokeLinecap="round"/>
-          <text x="504" y="362" fontSize="9" fill="#393b3c" fontWeight="bold">MineShare</text>
-          <circle cx="655" cy="358" r="3" fill="#58b590"/>
-          <rect x="504" y="381" width="69" height="42" rx="5" stroke={gold} fill="#f1e9d6"/>
-          <rect x="589" y="385" width="66" height="38" rx="5" stroke="#d8d3c7" fill="#fff"/>
-          <path d="M574 402h15" stroke={gold} strokeWidth="2"/>
-          <text x="538" y="405" textAnchor="middle" fontSize="8" fill="#766340">Laptop</text>
-          <text x="622" y="406" textAnchor="middle" fontSize="8" fill="#555">PC</text>
-          <rect x="500" y="434" width="164" height="31" rx="4" fill="#fff"/>
-          <text x="507" y="453" fontSize="8.5" fill="#4b5053">{typed}</text>
-        </g>
-        <path d="M404 500h314l-14 14H420z" fill="#9ca2a7"/>
-        <path d="M533 501h54l-7 5h-40z" fill="#747c83"/>
-      </g>
-      {/* All three cables terminate at PC tower; never at laptop. */}
-      <path d="M623 534v52q0 10 13 10h472q20 0 20-20v-77" fill="none" stroke="#6f7e80" strokeWidth="3"/>
-      <path d="M765 527v44q0 10 14 10h345q12 0 12-13v-62" fill="none" stroke={gold} strokeWidth="3"/>
-      <path d={`M${hx+41} ${hy+30}Q${hx+70} 611 1010 611H1100q20 0 20-25v-94`} fill="none" stroke="#8d8b94" strokeWidth="3"/>
-      <path d="M488 515h268l20 25H472z" fill="#5b6268"/>
-      {[0,1,2].map(row=><path key={row} d={`M${494-row*3} ${521+row*6}h250`} stroke="#98a0a4" strokeWidth="2" strokeDasharray="9 4"/>)}
-      <rect x="749" y="505" width="33" height="37" rx="15" fill="#636b70"/>
-      <path d="M765 508v13" stroke="#b8bec0" strokeWidth="2"/>
-      <CuteDeveloper s={s} arrival={arrival} placed={placed}/>
-      <g style={{translate:`${hx}px ${hy}px`}}>
-        <path d="M-40 12v-14q0-41 40-41t41 41v14" stroke="#555e64" strokeWidth="9" fill="none"/>
-        <rect x="-48" y="2" width="16" height="32" rx="8" fill="#404a50"/>
-        <rect x="33" y="2" width="16" height="32" rx="8" fill="#404a50"/>
-      </g>
-      {s>10.5 && <g opacity={.5+.4*Math.sin(frame/7)}><path d="M699 565q12 12 0 25m9-32q19 18 0 39" stroke={gold} strokeWidth="2" fill="none"/></g>}
-      {s>5.7 && !(cx>699 && cx<726) && <g style={{translate:`${cx}px ${cy}px`}}>
-        <path d="M0 0l5 25 6-8 9-2z" fill="#fff" stroke="#30383f" strokeWidth="2.5" strokeLinejoin="round"/>
-      </g>}
-      <text x="493" y="635" textAnchor="middle" fill="#777166" fontSize="13">KEYBOARD</text>
-      <text x="790" y="635" textAnchor="middle" fill="#777166" fontSize="13">MOUSE</text>
-      <text x="1031" y="635" textAnchor="middle" fill="#777166" fontSize="13">HEADSET</text>
-    </svg>
-    </div>
-    <CanvasImage src={staticFile('ubuntu-cof.svg')} style={{position:'absolute',
-      left:interpolate(s,[6.35,7.4,10.5,11.6],[846,894.64,894.64,846],ease),
-      top:interpolate(s,[6.35,7.4,10.5,11.6],[228,211,211,228],ease),width:32,height:32}}/>
-    <CanvasImage src={staticFile('windows-mark.svg')} style={{position:'absolute', opacity:placed,
-      left:interpolate(s,[6.35,7.4,10.5,11.6],[544,496,496,544],ease),
-      top:interpolate(s,[6.35,7.4,10.5,11.6],[286,294,294,286],ease),width:32,height:32}}/>
-    <div style={{position:'absolute', left:67, top:230, width:178, height:28,
-      borderRadius:14, background:'#e5eee5', color:'#426f58', fontSize:13, display:'flex',
-      alignItems:'center', gap:10, paddingLeft:16, boxSizing:'border-box', opacity:s>5.7?1:0}}>
-      <span style={{width:8,height:8,borderRadius:4,background:'#5c9b79'}} />
-      {laptopFocused?'FOCUS · LAPTOP':'FOCUS · PC'}
-    </div>
-    <div style={{position:'absolute',left:66,bottom:33,fontSize:15,color:'#8a8375',letterSpacing:1}}>WORKFLOW ILLUSTRATION · NOT A SCREEN RECORDING</div>
-    <div style={{position:'absolute',right:67,bottom:33,fontSize:17,color:'#706855'}}>Windows + Ubuntu <span style={{color:gold}}> / </span> Encrypted over your LAN</div>
-    </div>
-  </AbsoluteFill>;
+const devices: Device[] = ["linux", "windows", "android"];
+const platforms = {
+  linux: ["Ubuntu", staticFile("ubuntu-cof.svg")],
+  windows: ["Windows", staticFile("windows-mark.svg")],
+  android: ["Android", androidMark],
 };
 
-export const DeskStory = Interactive.create({Component: DeskStoryInner, layout:'absolute-fill'});
+const Backdrop = () => (
+  <>
+    <defs>
+      <radialGradient id="sky" cx=".57" cy=".84" r=".76">
+        <stop stopColor="#225fa6" />
+        <stop offset=".35" stopColor="#102b57" />
+        <stop offset=".72" stopColor="#081125" />
+        <stop offset="1" stopColor="#05080e" />
+      </radialGradient>
+      <radialGradient id="light">
+        <stop stopColor="#81caff" stopOpacity=".75" />
+        <stop offset=".55" stopColor="#3785ef" stopOpacity=".23" />
+        <stop offset="1" stopColor="#387eed" stopOpacity="0" />
+      </radialGradient>
+      <linearGradient id="floor" x2="0" y2="1">
+        <stop stopColor="#0b1832" stopOpacity="0" />
+        <stop offset=".27" stopColor="#0b1832" stopOpacity=".7" />
+        <stop offset=".68" stopColor="#060c17" />
+        <stop offset="1" stopColor="#05080e" />
+      </linearGradient>
+      <pattern id="stars" width="22" height="22" patternUnits="userSpaceOnUse">
+        <circle cx="11" cy="11" r="1.15" fill="#bbdaff" opacity=".21" />
+      </pattern>
+      <linearGradient id="fade" x2="0" y2="1">
+        <stop stopOpacity="0" />
+        <stop offset=".42" stopColor="white" />
+        <stop offset=".85" stopOpacity="0" />
+      </linearGradient>
+      <mask id="skyline">
+        <rect width="1600" height="800" fill="url(#fade)" />
+      </mask>
+    </defs>
+    <rect width="1600" height="900" fill="url(#sky)" />
+    <rect width="1600" height="805" fill="url(#stars)" mask="url(#skyline)" />
+    <ellipse cx="858" cy="670" rx="940" ry="108" fill="url(#light)" />
+    <rect y="652" width="1600" height="248" fill="url(#floor)" />
+    <ellipse cx="840" cy="725" rx="820" ry="52" fill="url(#light)" opacity=".65" />
+    <path
+      d="M0 -16L15 -10V0Q15 10 0 17Q-15 10 -15 0V-10Z M-7 -1L-2 4L7 -5"
+      transform="translate(1334 65)"
+      stroke="#82beff"
+      strokeWidth="2.6"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+      fill="none"
+    />
+    <text x="1535" y="74" textAnchor="end" fontSize="25" fill="#c5d4e8" fontWeight="500">
+      Encrypted LAN
+    </text>
+    <text x="129" y="77" fontSize="36" fontWeight="650" letterSpacing="-1.4">
+      MineShare
+    </text>
+  </>
+);
+
+const Headline = ({ t }: { t: number }) => {
+  const captions: [string, string, number, number][] = [
+    ["One cursor.", "Three screens.", -1, 2],
+    ["Your keyboard", "follows.", 1.84, 5.18],
+    ["Copy here.", "Paste there.", 5.02, 9.59],
+    ["Find apps on", "Galaxy.", 9.43, 13.65],
+    ["One cursor.", "Three screens.", 13.49, 16],
+  ];
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 99,
+        width: "100%",
+        height: 96,
+        fontWeight: 650,
+        letterSpacing: -3.7,
+        fontSize: 82,
+        lineHeight: "96px",
+        textAlign: "center",
+      }}
+    >
+      {captions.map(([main, detail, start, end]) => {
+        const alpha = visible(t, start, end, 0.35);
+        if (!alpha) return null;
+        const offset = (1 - tween(t, start, start + 0.4) - tween(t, end - 0.36, end)) * 28;
+        return (
+          <div
+            key={start}
+            style={{
+              position: "absolute",
+              width: "100%",
+              opacity: alpha,
+              transform: `translateY(${offset}px)`,
+            }}
+          >
+            {main}{" "}
+            <span
+              style={{
+                background: "linear-gradient(105deg,#acdfff,#4da3ff 85%)",
+                backgroundClip: "text",
+                color: "transparent",
+              }}
+            >
+              {detail}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+const EdgeLight = ({ t, device }: { t: number; device: Device }) => {
+  const cursor = pointer(t);
+  const speed = Math.abs(pointer(t + 0.05).x - pointer(t - 0.05).x);
+  if (speed < 6) return null;
+  const { left, top, scale } = pose(t, device);
+  const [width] = sizes[device];
+  const edge = (x: number) => {
+    const distance = Math.abs(cursor.x - (left + x * scale));
+    const light = (1 - tween(distance, 12, 190)) * tween(speed, 6, 42);
+    if (!light) return null;
+    const y = (cursor.y - top) / scale;
+    return (
+      <g opacity={light}>
+        <ellipse cx={x} cy={y} rx="70" ry="118" fill="url(#light)" />
+        <ellipse cx={x} cy={y} rx="13" ry="101" fill="url(#light)" />
+        <ellipse cx={x} cy={y} rx="2.5" ry={55 * light} fill="#ccefff" />
+      </g>
+    );
+  };
+  return (
+    <>
+      {device !== "linux" && edge(1)}
+      {device !== "android" && edge(width - 1)}
+    </>
+  );
+};
+
+const Pointer = ({ t, phone }: { t: number; phone: boolean }) => {
+  const { x, y } = pointer(t);
+  const click = [linuxClick, windowsClick].find((s) => t >= s - 0.1 && t < s + 0.52);
+  const ring = click ? tween(t, click, click + 0.52) : 0;
+  const press = click ? 1 - 0.22 * visible(t, click - 0.1, click + 0.23, 0.1) : 1;
+  return (
+    <>
+      {Array.from({ length: 15 }, (_, i) => {
+        const a = pointer(t - (i + 1) * 0.014);
+        const b = pointer(t - i * 0.014);
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 0.15) return null;
+        return (
+          <line
+            key={i}
+            x1={a.x}
+            y1={a.y}
+            x2={b.x}
+            y2={b.y}
+            stroke="#76c9ff"
+            strokeWidth={9 - 0.53 * i}
+            strokeLinecap="round"
+            opacity={0.7 - 0.046 * i}
+          />
+        );
+      })}
+      <g transform={`translate(${x} ${y})`}>
+        {click && (
+          <circle r={8 + ring * 44} opacity={1 - ring} stroke="#9dddff" strokeWidth="4" fill="#76c9ff44" />
+        )}
+        <g
+          transform={`scale(${press})`}
+          style={{ filter: "drop-shadow(0 2px 4px #02081899) drop-shadow(0 0 9px #298cff90)" }}
+        >
+          <path
+            d={phone ? "M0 0V33L8 25L15 41L21 38L14 22H27Z" : "M0 0L7 47L17 34L26 52L35 47L26 30L43 28Z"}
+            fill={phone ? "#4da3ff" : "white"}
+            stroke={phone ? "#bde3ff" : "#0b1c39"}
+            strokeWidth="3"
+            strokeLinejoin="round"
+          />
+        </g>
+      </g>
+    </>
+  );
+};
+
+const shortcuts: [Device, string, number, number][] = [
+  ["linux", "C", 4.86, 6.62],
+  ["windows", "V", 7.86, 9.04],
+  ["android", "F", search - 0.28, 11.92],
+];
+
+const Label = ({ device, t }: { device: Device; t: number }) => {
+  const { x } = pose(t, device);
+  const [name, src] = platforms[device];
+  const combo = shortcuts.find(([key, , start, end]) => key === device && t >= start && t < end);
+  const alpha = combo ? visible(t, combo[2], combo[3], 0.14) : 0;
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: x - 125,
+        top: 784,
+        width: 250,
+        height: 66,
+        display: "grid",
+        placeItems: "center",
+        fontWeight: 600,
+        fontSize: 30,
+        letterSpacing: "-.75px",
+      }}
+    >
+      <div
+        style={{ position: "absolute", display: "flex", alignItems: "center", gap: 14, opacity: 1 - alpha }}
+      >
+        <Img
+          src={src}
+          style={{ width: device === "android" ? 45 : 30, height: device === "android" ? 45 : 30 }}
+        />
+        {name}
+      </div>
+      {combo && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            opacity: alpha,
+            transform: `translateY(${10 - 10 * alpha}px)`,
+          }}
+        >
+          {["Ctrl", "+", t < 5.48 ? "A" : combo[1]].map((key) =>
+            key === "+" ? (
+              <span key={key} style={{ color: "#86baff" }}>
+                +
+              </span>
+            ) : (
+              <span
+                key={key}
+                style={{
+                  lineHeight: "51px",
+                  padding: "0 15px",
+                  borderRadius: 13,
+                  background: "#192e50",
+                  border: "2px solid #7bbaff",
+                  boxShadow: "0 4px 0 #275694",
+                }}
+              >
+                {key}
+              </span>
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const DeskStory = () => {
+  const frame = useCurrentFrame();
+  const { fps, width } = useVideoConfig();
+  const t = frame / fps;
+  const phone = pointer(t).x >= pose(t, "android").left;
+  return (
+    <AbsoluteFill
+      style={{
+        background: "#05080e",
+        fontFamily: '"Segoe UI Variable","Segoe UI","Leelawadee UI",sans-serif',
+        color: "#f5f7ff",
+      }}
+    >
+      <div
+        style={{
+          position: "absolute",
+          width: 1600,
+          height: 900,
+          scale: width / 1600,
+          transformOrigin: "top left",
+        }}
+      >
+        <svg width="1600" height="900" fill="#f5f5f5">
+          <Finishes />
+          <Backdrop />
+          {devices.map((device) => {
+            const { left, top, scale } = pose(t, device);
+            const [w, h] = sizes[device];
+            return (
+              <g key={device} transform={`translate(${left} ${top}) scale(${scale})`}>
+                <ellipse cx={w / 2} cy={h - 4} rx={w * 0.71} ry="37" opacity=".26" fill="url(#light)" />
+                <Hardware device={device}>
+                  {device === "android" ? (
+                    <Galaxy t={t} active={phone} />
+                  ) : (
+                    <Desktop t={t} ubuntu={device === "linux"} galaxy={phone} />
+                  )}
+                </Hardware>
+                <EdgeLight device={device} t={t} />
+              </g>
+            );
+          })}
+          <Pointer t={t} phone={phone} />
+        </svg>
+        <Img src={appIcon} style={{ position: "absolute", width: 61, height: 61, top: 35, left: 58 }} />
+        <Headline t={t} />
+        {devices.map((device) => (
+          <Label key={device} device={device} t={t} />
+        ))}
+      </div>
+    </AbsoluteFill>
+  );
+};

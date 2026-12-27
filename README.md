@@ -1,11 +1,16 @@
+<h1 align="center">
+  <a href="docs/media/desk-story.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/desk-story-poster.png" />
+      <img src="docs/media/desk-story-0c5ecdd6.webp" width="100%" alt="MineShare — type on Ubuntu, paste on Windows, and search a Galaxy phone with one mouse and keyboard." />
+    </picture>
+  </a>
+</h1>
+
 <div align="center">
-  <img src="docs/media/mineshare-logo.png" width="84" alt="MineShare logo" />
-  <h1>MineShare</h1>
-  <p><strong>One desk. Every screen. Windows, Linux &amp; Android connected seamlessly.</strong></p>
-  <p>Keep your keyboard, mouse, and headset plugged into your PC.<br />Move seamlessly across your laptop, Linux machine, and Android phone over encrypted LAN.</p>
-
-  <br />
-
+  <p><strong>Use one mouse and keyboard across Windows, Linux, and Android.</strong><br />
+  MineShare syncs your clipboard, transfers files, and routes audio over your encrypted local connection.</p>
+  <p><a href="docs/media/desk-story.mp4">Watch the illustrated demo in 1080p</a> · <a href="docs/media/desk-story-poster.png">Still image</a></p>
   <a href="https://github.com/MCTEEKUNG/mineshare/releases/latest">
     <img alt="Latest Release" src="https://img.shields.io/github/v/release/MCTEEKUNG/mineshare?style=for-the-badge&color=4DA3FF&label=Latest%20Release" />
   </a>
@@ -26,14 +31,6 @@
   <a href="#-ubuntu--linux">Linux Setup</a> ·
   <a href="#-build-from-source">Build from Source</a>
 </div>
-
-<br />
-
-[![Desk workflow illustration: move one cursor between a desktop PC, laptop, and paired devices over LAN.](docs/media/desk-story-mascot-7f1ae438.gif)](docs/media/desk-story.mp4)
-
-> **Note:** All download buttons below always point to the **latest GitHub Release** automatically — no stale version links. Pair devices running compatible builds (`control-v5`) on the same local network.
-
----
 
 ## ⬇️ Download
 
@@ -77,10 +74,12 @@ Click your operating system below to grab the newest installer from the **[lates
 
 ## 🖥️ The Desk Workflow
 
-1. **Install** MineShare on each device from the **[latest release](https://github.com/MCTEEKUNG/mineshare/releases/latest)**.
-2. **Pair** once over the same Wi-Fi/LAN via **Home → Add a device** (both sides confirm a 6-digit PIN).
-3. **Arrange** relative screen positions in **Layout** (left, right, top, or bottom of your primary monitor).
-4. **Cross edges** to control the other screen with your existing mouse, keyboard, and headset.
+1. **Install** compatible MineShare builds (`control-v5`) on each device and connect them to the same local network.
+2. **Pair** from **Home → Add a device**. Choose a device and select **Send request**. Accept on the other device. For the first pairing, type the PIN shown there into the computer that sent the request.
+3. **Arrange** the screens under **Home → Your workspace**. Drag each device to the edge it sits beside, or select it and use the arrow keys.
+4. **Move** the pointer across that edge. Your keyboard follows. Pick audio routes separately in **Audio & Devices**.
+
+To try the [illustrated workflow](docs/media/desk-story.mp4), place Ubuntu to the left of your Windows PC and a Galaxy phone to the right. Copy text on Ubuntu, move back to Windows and paste it. Cross the right edge and press `Ctrl+F` to search for apps on a Galaxy phone with Samsung Finder.
 
 ### Default Hotkeys
 
@@ -96,8 +95,8 @@ Click your operating system below to grab the newest installer from the **[lates
 
 The Android app (`Android 14+`) receives mouse & keyboard input, shares clipboard text, and streams supported media audio in both directions.
 
-- **Foldable-ready OLED UI:** Solid `#000000` design matching the desktop app, with a left sidebar + 2-column layout when unfolded (e.g., Galaxy Z Fold) and a compact bottom bar when folded.
-- **Shizuku Input Backend (Zero Accessibility):** Use **Shizuku** (`INJECT_EVENTS`) for smooth system-level input without enabling `AccessibilityService` — ideal for compatibility with banking apps.
+- **Adaptive OLED layout** uses bottom navigation on narrow screens and a sidebar with up to two columns on wider screens.
+- **Shizuku input** uses Android’s native mouse pointer via UHID where supported, with input injection as a fallback. It works without enabling `AccessibilityService`.
 - **One-Tap Banking Mode:** Shut down MineShare, hide overlays, and call `AccessibilityService.disableSelf()` in one tap from the app, notification shade, or **Quick Settings Tile**.
 - **Fallback Accessibility Mode:** Works out of the box without Shizuku if preferred.
 
