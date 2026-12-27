@@ -142,6 +142,7 @@ class BridgeService : Service() {
                 scope.launch {
                     var nextPermissionCheck = 0L
                     var lastEventAt = 0L
+                    val moveDelta = DoubleArray(2)
                     while (isActive) {
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now >= nextPermissionCheck) {
@@ -153,54 +154,25 @@ class BridgeService : Service() {
                             }
                             if (BridgeState.state.value.sharingAudio && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) audio?.stopCapture()
                         }
-                        var event = NativeBridge.poll()
                         var count = 0
-                        var pendingMoveDevice: String? = null
-                        var pendingDx = 0.0
-                        var pendingDy = 0.0
-                        fun flushMove() {
-                            val device = pendingMoveDevice ?: return
-                            pendingMoveDevice = null
-                            val dx = pendingDx
-                            val dy = pendingDy
-                            pendingDx = 0.0
-                            pendingDy = 0.0
-                            if (dx != 0.0 || dy != 0.0) {
-                                runCatching {
-                                    handle(JSONObject()
-                                        .put("type", "input")
-                                        .put("kind", "move")
-                                        .put("device_id", device)
-                                        .put("dx", dx)
-                                        .put("dy", dy))
-                                }.onFailure {
+                        while (count < 64) {
+                            val fastStatus = NativeBridge.pollFastMove(moveDelta)
+                            if (fastStatus == 0) break
+                            if (fastStatus == 1) {
+                                val dx = moveDelta[0].toFloat()
+                                val dy = moveDelta[1].toFloat()
+                                if (dx != 0f || dy != 0f) {
+                                    activeInputController()?.acceptMove(dx, dy)
+                                }
+                            } else {
+                                val event = NativeBridge.poll() ?: break
+                                runCatching { handle(JSONObject(event)) }.onFailure {
                                     BridgeState.error(it.message ?: "Could not update the connection.")
                                     if (it is SecurityException) stopSelf()
                                 }
                             }
-                        }
-                        while (event != null && count < 64) {
-                            runCatching {
-                                val json = JSONObject(event)
-                                if (json.optString("type") == "input" && json.optString("kind") == "move") {
-                                    val device = json.optString("device_id")
-                                    if (pendingMoveDevice != null && pendingMoveDevice != device) flushMove()
-                                    pendingMoveDevice = device
-                                    pendingDx += json.optDouble("dx", 0.0)
-                                    pendingDy += json.optDouble("dy", 0.0)
-                                } else {
-                                    flushMove()
-                                    handle(json)
-                                }
-                            }.onFailure {
-                                BridgeState.error(it.message ?: "Could not update the connection.")
-                                if (it is SecurityException) stopSelf()
-                            }
                             count++
-                            // Do not pop an event beyond this batch's budget.
-                            if (count < 64) event = NativeBridge.poll()
                         }
-                        flushMove()
                         // Every ms of polling delay is added pointer latency: stay at 1 ms for a moment after
                         // any event (the mouse is moving), relax to 4 ms while connected and 24 ms when idle.
                         if (count > 0) lastEventAt = now

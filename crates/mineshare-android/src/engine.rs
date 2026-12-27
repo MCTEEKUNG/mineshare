@@ -214,6 +214,38 @@ impl Engine {
     pub fn poll(&self) -> Option<String> {
         self.state.events.lock().pop_front().map(|v| v.to_string())
     }
+    #[cfg(test)]
+    pub(crate) fn push_event_for_test(&self, value: Value) {
+        self.state.event(value);
+    }
+    /// Fast zero-JSON path for adjacent mouse move events.
+    /// Returns:
+    ///   `1`  -> popped move delta into `out[0]` (dx) and `out[1]` (dy)
+    ///   `0`  -> event queue is empty
+    ///   `-1` -> front event is not a move; caller must call `poll()` to preserve ordering
+    pub fn poll_fast_move(&self, out: &mut [f64; 2]) -> i32 {
+        let mut events = self.state.events.lock();
+        let Some(front) = events.front() else {
+            return 0;
+        };
+        if front["type"] != "input" || front["kind"] != "move" {
+            return -1;
+        }
+        let first = events.pop_front().unwrap();
+        let mut dx = first["dx"].as_f64().unwrap_or(0.0);
+        let mut dy = first["dy"].as_f64().unwrap_or(0.0);
+        while let Some(next) = events.front() {
+            if next["type"] != "input" || next["kind"] != "move" {
+                break;
+            }
+            let ev = events.pop_front().unwrap();
+            dx += ev["dx"].as_f64().unwrap_or(0.0);
+            dy += ev["dy"].as_f64().unwrap_or(0.0);
+        }
+        out[0] = dx;
+        out[1] = dy;
+        1
+    }
     pub fn send_pcm(&self, pcm: Vec<f32>) {
         if !pcm.is_empty() && pcm.len() <= FRAME_SAMPLES * 8 && pcm.iter().all(|v| v.is_finite()) {
             let _ = self.state.pcm.try_send(pcm);

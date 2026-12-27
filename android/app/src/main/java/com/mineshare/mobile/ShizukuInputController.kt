@@ -219,6 +219,32 @@ class ShizukuInputController(
         }
     }
 
+    override fun acceptMove(dx: Float, dy: Float) {
+        handler.post {
+            if (!controlled) return@post
+            val nextX = x + dx
+            val nextY = y + dy
+            x = nextX.coerceIn(0f, width - 1f)
+            y = nextY.coerceIn(0f, height - 1f)
+            showCursor()
+            if (down) {
+                injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+            }
+            val crossing = when (returnEdge) {
+                "left" -> nextX < -8
+                "right" -> nextX > width + 8
+                "top" -> nextY < -8
+                "bottom" -> nextY > height + 8
+                else -> false
+            }
+            if (!down && crossing) {
+                Log.i(TAG, "return_edge=$returnEdge position=$x,$y")
+                BridgeState.command("release_input")
+                releaseNow()
+            }
+        }
+    }
+
     override fun accept(event: JSONObject) {
         handler.post {
             when (event.optString("kind")) {

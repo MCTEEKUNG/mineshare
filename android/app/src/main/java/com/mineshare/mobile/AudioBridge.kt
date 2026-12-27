@@ -45,11 +45,12 @@ class AudioBridge(private val context: Context, private val captureChanged: (Boo
             var playing = false
             var lastFrame = 0L
             var nextVolumePoll = 0L
+            val pcmBuffer = FloatArray(1920 * 2)
             while (isActive) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now >= nextVolumePoll) { refreshVolume(); nextVolumePoll = now + if (capturing) 100 else 500 }
-                val samples = NativeBridge.pollAudio()
-                if (samples == null || samples.isEmpty()) {
+                val sampleCount = NativeBridge.pollAudioInto(pcmBuffer)
+                if (sampleCount <= 0) {
                     if (playing && android.os.SystemClock.elapsedRealtime() - lastFrame > 500) {
                         track?.pause()
                         track?.flush()
@@ -75,7 +76,7 @@ class AudioBridge(private val context: Context, private val captureChanged: (Boo
                     track?.play()
                     playing = true
                 }
-                if (focusGranted) track?.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+                if (focusGranted) track?.write(pcmBuffer, 0, sampleCount, AudioTrack.WRITE_BLOCKING)
             }
         }
     }

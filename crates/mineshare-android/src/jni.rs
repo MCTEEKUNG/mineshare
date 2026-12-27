@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use jni::JNIEnv;
-use jni::objects::{JClass, JFloatArray, JString};
-use jni::sys::{jfloatArray, jstring};
+use jni::objects::{JClass, JDoubleArray, JFloatArray, JString};
+use jni::sys::{jfloatArray, jint, jstring};
 use parking_lot::Mutex;
 
 use crate::Engine;
@@ -110,6 +110,51 @@ pub extern "system" fn Java_com_mineshare_mobile_NativeBridge_sendPcm(
     if let Err(e) = result {
         error(&mut env, e);
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_mineshare_mobile_NativeBridge_pollFastMove(
+    mut env: JNIEnv,
+    _class: JClass,
+    out: JDoubleArray,
+) -> jint {
+    let mut delta = [0.0f64; 2];
+    let status = ENGINE
+        .lock()
+        .as_ref()
+        .map_or(0, |engine| engine.poll_fast_move(&mut delta));
+    if status == 1
+        && let Err(e) = env.set_double_array_region(&out, 0, &delta)
+    {
+        error(&mut env, e);
+        return 0;
+    }
+    status
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_mineshare_mobile_NativeBridge_pollAudioInto(
+    mut env: JNIEnv,
+    _class: JClass,
+    out: JFloatArray,
+) -> jint {
+    let frame = ENGINE.lock().as_ref().and_then(Engine::poll_audio);
+    let Some(frame) = frame else {
+        return 0;
+    };
+    let capacity = match env.get_array_length(&out) {
+        Ok(len) => len.max(0) as usize,
+        Err(e) => {
+            error(&mut env, e);
+            return 0;
+        }
+    };
+    let count = frame.len().min(capacity);
+    if let Err(e) = env.set_float_array_region(&out, 0, &frame[..count]) {
+        error(&mut env, e);
+        return 0;
+    }
+    count as jint
 }
 
 #[unsafe(no_mangle)]
