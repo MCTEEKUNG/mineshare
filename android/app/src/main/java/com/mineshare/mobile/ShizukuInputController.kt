@@ -637,12 +637,8 @@ class ShizukuInputController(
             } else {
                 val current = runCatching {
                     Settings.System.getInt(context.contentResolver, Settings.System.USER_ROTATION, 0)
-                }.getOrDefault(0)
-                val next = if (current == android.view.Surface.ROTATION_0 || current == android.view.Surface.ROTATION_180) {
-                    android.view.Surface.ROTATION_90
-                } else {
-                    android.view.Surface.ROTATION_0
-                }
+                }.getOrDefault(0).coerceIn(0, 3)
+                val next = (current + 1) % 4
                 runCatching { svc.setRotation(false, next) }
             }
         } else {
