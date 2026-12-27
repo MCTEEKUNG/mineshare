@@ -160,7 +160,7 @@ class AudioBridge(private val context: Context, private val captureChanged: (Boo
     fun handleVolumeKey(event: android.view.KeyEvent): Boolean = volume.handleKey(event)
 
     @Synchronized private fun refreshVolume() {
-        volume.updateRouting(capturing && MineShareAccessibility.instance != null &&
+        volume.updateRouting(capturing &&
             BridgeState.state.value.peers.any { it.connected && it.sendAudio })
     }
 }
