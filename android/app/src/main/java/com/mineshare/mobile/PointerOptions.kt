@@ -8,6 +8,10 @@ data class PointerOptions(
     val shape: PointerShape = PointerShape.ARROW,
     val outline: Boolean = true,
     val shadow: Boolean = true,
+    val sensitivity: Float = 1f,
+    val systemPointerSpeed: Int = 0,
+    val invertScrollY: Boolean = false,
+    val invertScrollX: Boolean = false,
     val motionSmoothing: Float = 0.15f,
     val scrollSpeed: Float = 1f,
     val scrollSmoothing: Float = 0.5f,
@@ -15,6 +19,8 @@ data class PointerOptions(
 ) {
     fun normalized() = copy(
         size = finite(size, 1f, 0.75f, 3f),
+        sensitivity = finite(sensitivity, 1f, 0.25f, 3f),
+        systemPointerSpeed = systemPointerSpeed.coerceIn(-7, 7),
         motionSmoothing = finite(motionSmoothing, 0.15f, 0f, 1f),
         scrollSpeed = finite(scrollSpeed, 1f, 0.25f, 3f),
         scrollSmoothing = finite(scrollSmoothing, 0.5f, 0f, 1f),

@@ -30,6 +30,57 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
     private var framePending = false
     private var framePostedAt = 0L
     private var lastFrame = 0L
+    private val moveLock = Any()
+    private var pendingMoveDx = 0f
+    private var pendingMoveDy = 0f
+    private var moveScheduled = false
+    private val flushMoveRunnable = Runnable { drainPendingMove() }
+
+    private fun drainPendingMove() {
+        val dx: Float
+        val dy: Float
+        synchronized(moveLock) {
+            dx = pendingMoveDx
+            dy = pendingMoveDy
+            pendingMoveDx = 0f
+            pendingMoveDy = 0f
+            moveScheduled = false
+        }
+        if (!controlled || (dx == 0f && dy == 0f)) return
+        applyMoveDelta(dx * options.sensitivity, dy * options.sensitivity)
+    }
+
+    private fun applyMoveDelta(sdx: Float, sdy: Float) {
+        val nextX = x + sdx
+        val nextY = y + sdy
+        x = nextX.coerceIn(0f, width - 1f)
+        y = nextY.coerceIn(0f, height - 1f)
+        showCursor()
+        if (down) {
+            dragPoints.add(PointerPoint(x, y))
+            dirty = true
+            continueDrag()
+        }
+        val pastGrace = android.os.SystemClock.uptimeMillis() - controlStartedAt >= 180L
+        val pushed = when (returnEdge) {
+            "left" -> if (nextX < 0f) -nextX else 0f
+            "right" -> if (nextX > width - 1f) nextX - (width - 1f) else 0f
+            "top" -> if (nextY < 0f) -nextY else 0f
+            "bottom" -> if (nextY > height - 1f) nextY - (height - 1f) else 0f
+            else -> 0f
+        }
+        if (pushed > 0f && pastGrace && !down) {
+            edgeOvershoot += pushed
+        } else {
+            edgeOvershoot = 0f
+        }
+        if (!down && pastGrace && edgeOvershoot >= 48f) {
+            android.util.Log.i("MineShareInput", "return_edge=$returnEdge position=$x,$y overshoot=$edgeOvershoot")
+            edgeOvershoot = 0f
+            BridgeState.command("release_input")
+            release()
+        }
+    }
     private val scrollMotion = ScrollMotion()
     private val dragPoints = DragMotion()
     private var gestureGeneration = 0L
@@ -50,6 +101,9 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
     private var x = 0f
     private var y = 0f
     private var controlled = false
+    private var controlStartedAt = 0L
+    private var edgeOvershoot = 0f
+    private var flipLanguage = false
     private var down = false
     private var stroke: GestureDescription.StrokeDescription? = null
     private var dispatching = false
@@ -143,14 +197,28 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
         refreshBounds()
     }
 
+    override fun acceptMove(dx: Float, dy: Float) {
+        val shouldPost: Boolean
+        synchronized(moveLock) {
+            pendingMoveDx += dx
+            pendingMoveDy += dy
+            shouldPost = !moveScheduled
+            if (shouldPost) moveScheduled = true
+        }
+        if (shouldPost) handler.post(flushMoveRunnable)
+    }
+
     override fun accept(event: JSONObject) {
         handler.post {
+            drainPendingMove()
         when (event.optString("kind")) {
             "peer_side" -> peerSides[event.optString("device_id")] = event.optString("side", event.optString("peer_side", "left")).lowercase()
             "take_control" -> {
                 android.util.Log.i("MineShareInput", "take_control peer=${event.optString("device_id")}")
                 if (controlled) { endContact(); releaseKeys(); search.dismiss(); shortcuts.reset() }
                 controlled = true
+                controlStartedAt = android.os.SystemClock.uptimeMillis()
+                edgeOvershoot = 0f
                 returnEdge = peerSides[event.optString("device_id")] ?: "left"
                 val entryX = when (returnEdge) { "left" -> 12.0; "right" -> width - 13.0; else -> width / 2.0 }
                 val entryY = when (returnEdge) { "top" -> 12.0; "bottom" -> height - 13.0; else -> height / 2.0 }
@@ -162,40 +230,56 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
             }
             "release" -> { android.util.Log.i("MineShareInput", "release peer=${event.optString("device_id")}"); release() }
             "move" -> if (controlled) {
-                val nextX = x + event.optDouble("dx").toFloat()
-                val nextY = y + event.optDouble("dy").toFloat()
-                x = nextX.coerceIn(0f, width - 1f)
-                y = nextY.coerceIn(0f, height - 1f)
-                showCursor()
-                if (down) {
-                    dragPoints.add(PointerPoint(x, y))
-                    dirty = true
-                    continueDrag()
-                }
-                val crossing = when (returnEdge) {
-                    "left" -> nextX < -8
-                    "right" -> nextX > width + 8
-                    "top" -> nextY < -8
-                    "bottom" -> nextY > height + 8
-                    else -> false
-                }
-                if (!down && crossing) {
-                    android.util.Log.i("MineShareInput", "return_edge=$returnEdge position=$x,$y")
-                    BridgeState.command("release_input")
-                    release()
-                }
+                applyMoveDelta(
+                    event.optDouble("dx").toFloat() * options.sensitivity,
+                    event.optDouble("dy").toFloat() * options.sensitivity,
+                )
             }
             "button" -> if (controlled) button(event.optString("button"), event.optBoolean("down"))
             "scroll" -> if (controlled && !down) {
-                val dx = event.optDouble("dx").toFloat()
-                val dy = event.optDouble("dy").toFloat()
+                val hSign = if (options.invertScrollX) -1f else 1f
+                val vSign = if (options.invertScrollY) -1f else 1f
+                val dx = event.optDouble("dx").toFloat() * hSign
+                val dy = event.optDouble("dy").toFloat() * vSign
                 scrollMotion.add(dx, dy, options, width, height)
                 continueScroll()
             }
-            "text" -> if (controlled && !search.text(event.optString("text"))) inputMethod?.currentInputConnection?.commitText(event.optString("text"), 1, null)
+            "text" -> if (controlled) {
+                val raw = event.optString("text")
+                val text = if (flipLanguage) ThaiKedmanee.flip(raw) else raw
+                if (!search.text(text)) {
+                    inputMethod?.currentInputConnection?.commitText(text, 1, null)
+                }
+            }
             "key" -> if (controlled) key(event.optInt("code"), event.optBoolean("down"))
+            "touchpad" -> if (controlled) handleTouchpadAction(event.optString("action"))
         }
     }
+    }
+
+    private fun handleTouchpadAction(action: String) {
+        when (action) {
+            "recents" -> { search.arm(); performGlobalAction(GLOBAL_ACTION_RECENTS) }
+            "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+            "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
+            "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            "switch_app" -> {
+                val generation = ++shortcutGeneration
+                if (performGlobalAction(GLOBAL_ACTION_RECENTS)) handler.postDelayed({
+                    if (controlled && shortcutGeneration == generation) performGlobalAction(GLOBAL_ACTION_RECENTS)
+                }, 180)
+            }
+        }
+    }
+
+    fun triggerPaste() {
+        handler.post {
+            if (controlled) {
+                val now = android.os.SystemClock.uptimeMillis()
+                inputMethod?.currentInputConnection?.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_PASTE, 0, 0))
+                inputMethod?.currentInputConnection?.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_PASTE, 0, 0))
+            }
+        }
     }
 
     private fun button(button: String, pressed: Boolean) {
@@ -283,6 +367,26 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
                     PhoneAction.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
                     PhoneAction.ROTATE -> PhoneRotation.apply(this)
                     PhoneAction.AUTO_ROTATE -> PhoneRotation.apply(this, automatic = true)
+                    PhoneAction.SWITCH_LANGUAGE -> {
+                        flipLanguage = !flipLanguage
+                        val now = android.os.SystemClock.uptimeMillis()
+                        inputMethod?.currentInputConnection?.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_LANGUAGE_SWITCH, 0, 0))
+                        inputMethod?.currentInputConnection?.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_LANGUAGE_SWITCH, 0, 0))
+                        android.widget.Toast.makeText(
+                            this,
+                            if (flipLanguage) "สลับภาษาคีย์บอร์ด (TH ↔ EN)" else "ภาษาคีย์บอร์ดตามคอมพิวเตอร์",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    PhoneAction.SEARCH_APPS -> {
+                        runCatching {
+                            startActivity(
+                                android.content.Intent()
+                                    .setClassName("com.sec.android.app.launcher", "com.sec.android.app.launcher.search.SearchActivity")
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                            )
+                        }
+                    }
                     PhoneAction.RECOVER_POINTER -> { endContact(); x = width / 2f; y = height / 2f; visualX = x; visualY = y; rebuildCursor() }
                     PhoneAction.SWITCH_APP -> {
                         if (performGlobalAction(GLOBAL_ACTION_RECENTS)) handler.postDelayed({
@@ -293,7 +397,24 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
             }
             return
         }
-        val code = ScanCodeMapper.mapScanCode(scan, meta) ?: return
+        val code = if (pressed) {
+            ScanCodeMapper.mapScanCode(scan, meta)
+        } else {
+            ScanCodeMapper.mapScanCodeForRelease(scan, meta, heldKeys)
+        } ?: return
+        if (code == KeyEvent.KEYCODE_V && pressed && (meta and KeyEvent.META_CTRL_ON) != 0) {
+            val bridge = BridgeState.service?.clipboardBridge()
+            val offer = bridge?.pendingFileOffer
+            if (bridge != null && offer != null) {
+                bridge.pendingFileOffer = null
+                bridge.pasteFileOnArrival = true
+                BridgeState.command("request_clipboard_file") {
+                    put("device_id", offer.first)
+                    put("offer", offer.second)
+                }
+                return
+            }
+        }
         meta = ScanCodeMapper.updateMeta(meta, code, pressed)
         if (pressed) heldKeys.add(code) else heldKeys.remove(code)
         val now = android.os.SystemClock.uptimeMillis()
@@ -335,6 +456,12 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
 
     private fun releaseNow() {
         controlled = false
+        synchronized(moveLock) {
+            pendingMoveDx = 0f
+            pendingMoveDy = 0f
+            moveScheduled = false
+        }
+        handler.removeCallbacks(flushMoveRunnable)
         endContact()
         if (::search.isInitialized) search.dismiss()
         Choreographer.getInstance().removeFrameCallback(cursorFrame)

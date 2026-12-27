@@ -33,6 +33,7 @@ data class PhonePeer(
     val compatible: Boolean = true,
     val online: Boolean = false,
     val paired: Boolean = false,
+    val side: String = "left",
 )
 data class PhoneState(
     val running: Boolean = false,
@@ -88,6 +89,8 @@ class BridgeService : Service() {
     private var audio: AudioBridge? = null
     private var clipboard: ClipboardBridge? = null
     private var shizuku: ShizukuInputController? = null
+    private var eventThread: Thread? = null
+    @Volatile private var eventLoopRunning = false
     private var started = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -139,10 +142,12 @@ class BridgeService : Service() {
                     onStateChanged = { BridgeState.refreshInputState() },
                 ).also { it.start() }
                 BridgeState.refreshInputState()
-                scope.launch {
+                eventLoopRunning = true
+                eventThread = Thread({
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
                     var nextPermissionCheck = 0L
-                    var lastEventAt = 0L
-                    while (isActive) {
+                    val moveDelta = DoubleArray(2)
+                    while (eventLoopRunning) {
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now >= nextPermissionCheck) {
                             nextPermissionCheck = now + 1000
@@ -153,60 +158,37 @@ class BridgeService : Service() {
                             }
                             if (BridgeState.state.value.sharingAudio && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) audio?.stopCapture()
                         }
-                        var event = NativeBridge.poll()
-                        var count = 0
-                        var pendingMoveDevice: String? = null
-                        var pendingDx = 0.0
-                        var pendingDy = 0.0
-                        fun flushMove() {
-                            val device = pendingMoveDevice ?: return
-                            pendingMoveDevice = null
-                            val dx = pendingDx
-                            val dy = pendingDy
-                            pendingDx = 0.0
-                            pendingDy = 0.0
-                            if (dx != 0.0 || dy != 0.0) {
-                                runCatching {
-                                    handle(JSONObject()
-                                        .put("type", "input")
-                                        .put("kind", "move")
-                                        .put("device_id", device)
-                                        .put("dx", dx)
-                                        .put("dy", dy))
-                                }.onFailure {
+                        var sumDx = 0f
+                        var sumDy = 0f
+                        var processed = 0
+                        while (processed < 128 && eventLoopRunning) {
+                            val fastStatus = NativeBridge.pollFastMove(moveDelta)
+                            if (fastStatus == 0) break
+                            if (fastStatus == 1) {
+                                sumDx += moveDelta[0].toFloat()
+                                sumDy += moveDelta[1].toFloat()
+                            } else {
+                                if (sumDx != 0f || sumDy != 0f) {
+                                    activeInputController()?.acceptMove(sumDx, sumDy)
+                                    sumDx = 0f
+                                    sumDy = 0f
+                                }
+                                val event = NativeBridge.poll() ?: break
+                                runCatching { handle(JSONObject(event)) }.onFailure {
                                     BridgeState.error(it.message ?: "Could not update the connection.")
                                     if (it is SecurityException) stopSelf()
                                 }
                             }
+                            processed++
                         }
-                        while (event != null && count < 64) {
-                            runCatching {
-                                val json = JSONObject(event)
-                                if (json.optString("type") == "input" && json.optString("kind") == "move") {
-                                    val device = json.optString("device_id")
-                                    if (pendingMoveDevice != null && pendingMoveDevice != device) flushMove()
-                                    pendingMoveDevice = device
-                                    pendingDx += json.optDouble("dx", 0.0)
-                                    pendingDy += json.optDouble("dy", 0.0)
-                                } else {
-                                    flushMove()
-                                    handle(json)
-                                }
-                            }.onFailure {
-                                BridgeState.error(it.message ?: "Could not update the connection.")
-                                if (it is SecurityException) stopSelf()
-                            }
-                            count++
-                            // Do not pop an event beyond this batch's budget.
-                            if (count < 64) event = NativeBridge.poll()
+                        if (sumDx != 0f || sumDy != 0f) {
+                            activeInputController()?.acceptMove(sumDx, sumDy)
                         }
-                        flushMove()
-                        // Every ms of polling delay is added pointer latency: stay at 1 ms for a moment after
-                        // any event (the mouse is moving), relax to 4 ms while connected and 24 ms when idle.
-                        if (count > 0) lastEventAt = now
-                        delay(if (count == 64 || now - lastEventAt < 300) 1 else if (BridgeState.state.value.peers.any { it.inputActive }) 4 else 24)
+                        if (processed == 0 && eventLoopRunning) {
+                            NativeBridge.waitEvent(250)
+                        }
                     }
-                }
+                }, "MineShareEventLoop").also { it.start() }
             }
             if (intent?.action == "capture") {
                 val data = intent.getParcelableExtra("data", Intent::class.java)
@@ -240,6 +222,14 @@ class BridgeService : Service() {
     fun hasOverlayPermission(): Boolean = shizuku?.hasOverlayPermission() == true
     fun requestShizukuPermission(): Boolean = shizuku?.requestPermission() == true
     fun updatePointerOptions(options: PointerOptions) { shizuku?.updatePointerOptions(options) }
+    fun clipboardBridge(): ClipboardBridge? = clipboard
+    fun openAppSearch() {
+        if (shizuku?.isReady == true) {
+            shizuku?.openAppSearch()
+        } else {
+            MineShareAccessibility.instance?.openAppSearch()
+        }
+    }
 
     private fun activeInputController(): PhoneInputController? = when {
         shizuku?.isReady == true -> shizuku
@@ -259,10 +249,20 @@ class BridgeService : Service() {
                 val rows = event.optJSONArray("peers") ?: JSONArray()
                 val peers = (0 until rows.length()).map { index ->
                     val p = rows.getJSONObject(index)
-                    PhonePeer(p.getString("device_id"), p.optString("display_name", "Computer"),
-                        p.optString("os"), p.optBoolean("connected"), p.optBoolean("input_active"),
-                        p.optBoolean("send_audio"), p.optBoolean("receive_audio"), p.optBoolean("compatible", true),
-                        p.optBoolean("online", p.optBoolean("connected")), p.optBoolean("paired"))
+                    val peerId = p.getString("device_id")
+                    PhonePeer(
+                        peerId,
+                        p.optString("display_name", "Computer"),
+                        p.optString("os"),
+                        p.optBoolean("connected"),
+                        p.optBoolean("input_active"),
+                        p.optBoolean("send_audio"),
+                        p.optBoolean("receive_audio"),
+                        p.optBoolean("compatible", true),
+                        p.optBoolean("online", p.optBoolean("connected")),
+                        p.optBoolean("paired"),
+                        BridgeState.peerSides[peerId] ?: "left",
+                    )
                 }
                 BridgeState.state.update { it.copy(peers = peers, paused = event.optBoolean("paused", it.paused)) }
             }
@@ -271,7 +271,12 @@ class BridgeService : Service() {
             }
             "input" -> {
                 if (event.optString("kind") == "peer_side") {
-                    BridgeState.peerSides[event.optString("device_id")] = event.optString("side", "left")
+                    val peerId = event.optString("device_id")
+                    val side = event.optString("side", "left").lowercase()
+                    BridgeState.peerSides[peerId] = side
+                    BridgeState.state.update { s ->
+                        s.copy(peers = s.peers.map { if (it.id == peerId) it.copy(side = side) else it })
+                    }
                     shizuku?.accept(event)
                     MineShareAccessibility.instance?.accept(event)
                 } else activeInputController()?.accept(event) ?: run {
@@ -282,12 +287,36 @@ class BridgeService : Service() {
                 }
             }
             "clipboard_text" -> clipboard?.applyFromPeer(event.optString("text"))
+            "clipboard_file_offer" -> {
+                val offer = event.optLong("offer", 0L)
+                val peerId = event.optString("device_id")
+                clipboard?.pendingFileOffer = if (offer != 0L && peerId.isNotEmpty()) peerId to offer else null
+            }
+            "clipboard_image" -> {
+                val path = event.optString("path")
+                val name = event.optString("name", "clipboard.png")
+                val savedUri = FileTransferBridge.saveMediaOrDownload(this, path, name)
+                if (savedUri != null) {
+                    clipboard?.applyUriFromPeer(savedUri, name)
+                    BridgeState.state.update { it.copy(lastFileStatus = "คัดลอกรูป $name ลงคลิปบอร์ดแล้ว") }
+                }
+            }
             "file_received" -> {
                 val path = event.optString("path")
                 val name = event.optString("name", "file")
-                val saved = FileTransferBridge.saveToDownloads(this, path, name)
+                val savedUri = FileTransferBridge.saveMediaOrDownload(this, path, name)
+                if (savedUri != null) {
+                    val autoPaste = clipboard?.pasteFileOnArrival == true
+                    clipboard?.pasteFileOnArrival = false
+                    clipboard?.applyUriFromPeer(savedUri, name) {
+                        if (autoPaste) {
+                            if (shizuku?.isReady == true) shizuku?.triggerPaste()
+                            else MineShareAccessibility.instance?.triggerPaste()
+                        }
+                    }
+                }
                 BridgeState.state.update {
-                    it.copy(lastFileStatus = if (saved != null) "บันทึกไฟล์ $name แล้ว" else "รับไฟล์ $name ล้มเหลว")
+                    it.copy(lastFileStatus = if (savedUri != null) "บันทึกและคัดลอก $name แล้ว" else "รับไฟล์ $name ล้มเหลว")
                 }
             }
             "file_progress" -> {
@@ -326,6 +355,7 @@ class BridgeService : Service() {
     }
 
     override fun onDestroy() {
+        eventLoopRunning = false
         shizuku?.stop()
         shizuku = null
         clipboard?.stop()
@@ -333,6 +363,8 @@ class BridgeService : Service() {
         audio?.close()
         scope.cancel()
         if (started) NativeBridge.stop()
+        eventThread?.let { runCatching { it.join(300) } }
+        eventThread = null
         started = false
         MineShareAccessibility.instance?.release()
         BridgeState.service = null

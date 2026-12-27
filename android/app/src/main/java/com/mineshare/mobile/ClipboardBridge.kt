@@ -3,18 +3,23 @@ package com.mineshare.mobile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 
 class ClipboardBridge(
-    context: Context,
+    private val context: Context,
     private val sendCommand: (JSONObject) -> Unit,
 ) {
     private val manager = context.getSystemService(ClipboardManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var lastAppliedText: String? = null
+    @Volatile
+    var pendingFileOffer: Pair<String, Long>? = null
+    @Volatile
+    var pasteFileOnArrival: Boolean = false
 
     private val listener = ClipboardManager.OnPrimaryClipChangedListener {
         val text = currentText() ?: return@OnPrimaryClipChangedListener
@@ -34,11 +39,24 @@ class ClipboardBridge(
     }
 
     fun applyFromPeer(text: String) {
+        pendingFileOffer = null
+        pasteFileOnArrival = false
         if (text == lastAppliedText) return
         lastAppliedText = text
         mainHandler.post {
             runCatching {
                 manager.setPrimaryClip(ClipData.newPlainText("MineShare", text))
+            }
+        }
+    }
+
+    /** Places a received image, video, or file URI onto Android's system clipboard for Ctrl+V paste. */
+    fun applyUriFromPeer(uri: Uri, label: String, onApplied: (() -> Unit)? = null) {
+        mainHandler.post {
+            runCatching {
+                manager.setPrimaryClip(ClipData.newUri(context.contentResolver, label, uri))
+            }.onSuccess {
+                onApplied?.invoke()
             }
         }
     }

@@ -6,28 +6,51 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import java.io.File
 
 object FileTransferBridge {
+    fun guessMimeType(displayName: String): String {
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty()) return "application/octet-stream"
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    }
+
     fun saveToDownloads(context: Context, tempPath: String, displayName: String): String? {
+        return saveMediaOrDownload(context, tempPath, displayName)?.toString()
+    }
+
+    /**
+     * Saves incoming images into MediaStore.Images, videos into MediaStore.Video, and other files
+     * into MediaStore.Downloads so Android chat apps (LINE, Messenger, Discord, X, WhatsApp, etc.)
+     * can directly paste the returned content:// URI from the system clipboard.
+     */
+    fun saveMediaOrDownload(context: Context, tempPath: String, displayName: String): Uri? {
         val source = File(tempPath)
         if (!source.isFile) return null
+        val mime = guessMimeType(displayName)
+        val (collection, relativePath) = when {
+            mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_PICTURES}/MineShare"
+            mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MOVIES}/MineShare"
+            else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_DOWNLOADS}/MineShare"
+        }
         val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MineShare")
-            put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+        val uri = resolver.insert(collection, values) ?: return null
         return runCatching {
             resolver.openOutputStream(uri)?.use { out ->
                 source.inputStream().use { input -> input.copyTo(out) }
             } ?: error("cannot open MediaStore output")
             values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
             source.delete()
-            uri.toString()
+            uri
         }.onFailure {
             resolver.delete(uri, null, null)
         }.getOrNull()

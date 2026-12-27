@@ -602,11 +602,7 @@ private fun DashboardContentList(
                         }
                     }
                     item {
-                        Text(
-                            "เลื่อนเมาส์ข้ามขอบจอตาม Layout เพื่อเข้ามือถือ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MineShareTokens.TextMuted,
-                        )
+                        WorkspaceArrangementCard(connectedPeers)
                     }
                 }
                 if (connected == 0) {
@@ -786,7 +782,7 @@ private fun ControlAndAudioSettingsPanel(
             }
         }
         if (state.accessibility) {
-            TextButton(onClick = { MineShareAccessibility.instance?.openAppSearch() }) {
+            TextButton(onClick = { BridgeState.service?.openAppSearch() ?: MineShareAccessibility.instance?.openAppSearch() }) {
                 Text("ค้นหาแอปบนมือถือ")
             }
         }
@@ -828,12 +824,15 @@ private fun HelpCard(index: Int) {
         else -> DashboardPanel {
             Text("คีย์ลัด เมื่อเมาส์อยู่บนมือถือ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             listOf(
-                "Windows แล้วพิมพ์ชื่อแอป" to "ค้นหาแอป · Enter เพื่อเปิด",
-                "Alt+Tab" to "สลับแอป",
-                "Windows+D" to "หน้าหลัก",
-                "Esc" to "ย้อนกลับ",
-                "Ctrl+Alt+O" to "สลับแนวจอ",
-                "Ctrl+Alt+Shift+O" to "หมุนจออัตโนมัติ",
+                "Ctrl+F" to "ค้นหาแอปทั้งหมด (Finder) จากหน้าไหนก็ได้",
+                "Alt+Shift" to "สลับภาษาคีย์บอร์ด (ไทย ↔ อังกฤษ)",
+                "Ctrl+A / C / V / X / Z" to "เลือกทั้งหมด / คัดลอก / วางข้อความ รูป วิดีโอ และไฟล์จากคอม",
+                "Windows" to "เปิดหน้าแอปที่เปิดล่าสุด (Recents)",
+                "Alt+Tab" to "สลับแอปก่อนหน้า",
+                "Windows+D" to "กลับหน้าหลัก (Home)",
+                "Esc" to "ย้อนกลับ (Back)",
+                "Ctrl+Alt+O" to "หมุนจอวนครบ 4 ทิศ (0° → 90° → 180° → 270°)",
+                "Ctrl+Alt+Shift+O" to "กลับเป็นหมุนจออัตโนมัติ",
                 "Ctrl+Alt+Space" to "เรียกเคอร์เซอร์กลับกลางจอ",
             ).forEach { (key, action) ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -849,6 +848,83 @@ private fun HelpCard(index: Int) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WorkspaceArrangementCard(connectedPeers: List<PhonePeer>) {
+    val topPeers = connectedPeers.filter { it.side == "top" }
+    val bottomPeers = connectedPeers.filter { it.side == "bottom" }
+    val leftPeers = connectedPeers.filter { it.side == "left" }
+    val rightPeers = connectedPeers.filter { it.side == "right" }
+    DashboardPanel {
+        Text("พื้นที่การทำงาน (Layout)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            "ตำแหน่งคอมพิวเตอร์เทียบกับหน้าจอมือถือเครื่องนี้ (ปรับฝั่งคอมพิวเตอร์แล้วอัปเดตอัตโนมัติ)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MineShareTokens.TextMuted,
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .surfacePanel(RoundedCornerShape(16.dp), containerColor = MineShareTokens.Canvas, borderColor = MineShareTokens.Elevated)
+                .padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (topPeers.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    topPeers.forEach { WorkspaceNodeBox(it.name, active = true) }
+                }
+                Text("▲ ลากขึ้นขอบบนเพื่อกลับ", style = MaterialTheme.typography.labelSmall, color = MineShareTokens.Accent)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (leftPeers.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+                        leftPeers.forEach { WorkspaceNodeBox(it.name, active = true) }
+                    }
+                    Text("◀", style = MaterialTheme.typography.labelSmall, color = MineShareTokens.Accent)
+                }
+                WorkspaceNodeBox("${Build.MODEL} (เครื่องนี้)", active = false)
+                if (rightPeers.isNotEmpty()) {
+                    Text("▶", style = MaterialTheme.typography.labelSmall, color = MineShareTokens.Accent)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.Start) {
+                        rightPeers.forEach { WorkspaceNodeBox(it.name, active = true) }
+                    }
+                }
+            }
+            if (bottomPeers.isNotEmpty()) {
+                Text("▼ ลากลงขอบล่างเพื่อกลับ", style = MaterialTheme.typography.labelSmall, color = MineShareTokens.Accent)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    bottomPeers.forEach { WorkspaceNodeBox(it.name, active = true) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceNodeBox(label: String, active: Boolean) {
+    Box(
+        Modifier
+            .surfacePanel(
+                RoundedCornerShape(12.dp),
+                containerColor = if (active) MineShareTokens.Accent.copy(alpha = 0.14f) else MineShareTokens.Panel,
+                borderColor = if (active) MineShareTokens.Accent else MineShareTokens.Elevated,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) MineShareTokens.Accent else MineShareTokens.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -874,31 +950,59 @@ private fun ControlPermissionPanel(
     accessibility: () -> Unit,
     shizuku: () -> Unit,
 ) {
-    val explanation = (if (blocking) "ตอนนี้เมาส์จากคอมพิวเตอร์ข้ามมาที่มือถือไม่ได้ " else "") +
-        if (state.shizukuAvailable) {
-            "ตรวจพบ Shizuku ทำงานอยู่ แตะเชื่อมต่อผ่าน Shizuku เพื่อคุมมือถือโดยไม่ต้องเปิด Accessibility (เหมาะกับแอปธนาคาร) หรือเปิดสิทธิ์ควบคุมแบบเดิม"
-        } else {
-            "ในหน้าการช่วยเหลือการเข้าถึง เลือก “ควบคุมด้วย MineShare” เปิดใช้งาน แล้วกลับมาที่นี่ เพื่อใช้เมาส์คลิกและคีย์บอร์ดพิมพ์บนมือถือ หากไม่พบ ให้ดูหมวดแอปที่ติดตั้งหรือแอปที่ดาวน์โหลด"
-        }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val shizukuLaunch = remember(context) {
+        runCatching { context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api") }.getOrNull()
+    }
+    val explanation = when {
+        state.shizukuAvailable ->
+            "ตรวจพบ Shizuku ทำงานอยู่ แตะเชื่อมต่อผ่าน Shizuku เพื่อคุมมือถือด้วยเมาส์เนทีฟโดยไม่ต้องเปิด Accessibility (แอปธนาคารไม่เตือน)"
+        shizukuLaunch != null ->
+            "บริการ Shizuku หยุดทำงานอยู่ (เช่น หลังถอดสาย USB หรือรีสตาร์ทเครื่อง) แตะเปิดแอป Shizuku แล้วกดเริ่มผ่าน Wireless debugging เพื่อใช้ต่อโดยไม่ต้องเปิด Accessibility"
+        else ->
+            "แนะนำให้ติดตั้ง Shizuku เพื่อคุมมือถือโดยไม่ต้องเปิด Accessibility (แอปธนาคารไม่เตือน) หรือใช้โหมด Accessibility สำรองด้านล่าง"
+    }
     DashboardPanel(borderColor = if (blocking) MineShareTokens.Accent.copy(alpha = 0.5f) else MineShareTokens.Hairline) {
         Text(
-            if (blocking) "เปิดการควบคุมมือถือก่อนใช้เมาส์" else "เปิดการควบคุมมือถือ",
+            when {
+                state.shizukuAvailable -> "เชื่อมต่อ Shizuku เพื่อใช้เมาส์"
+                shizukuLaunch != null -> "Shizuku หยุดทำงานอยู่"
+                blocking -> "เปิดการควบคุมมือถือก่อนใช้เมาส์"
+                else -> "เปิดการควบคุมมือถือ"
+            },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = if (blocking) MineShareTokens.Accent else MineShareTokens.TextPrimary,
         )
-        if (blocking) {
-            if (state.shizukuAvailable) {
-                Button(onClick = shizuku, shape = CircleShape) { Text("เชื่อมต่อผ่าน Shizuku") }
-            }
-            Button(onClick = accessibility, shape = CircleShape) { Text("เปิดสิทธิ์ควบคุม") }
-        }
         Text(explanation, color = MineShareTokens.TextMuted)
-        if (!blocking) {
-            if (state.shizukuAvailable) {
-                Button(onClick = shizuku, shape = CircleShape) { Text("เชื่อมต่อผ่าน Shizuku") }
+        if (state.shizukuAvailable) {
+            Button(
+                onClick = shizuku,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("เชื่อมต่อผ่าน Shizuku (แนะนำ)", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = accessibility, shape = CircleShape) {
+                Text("ใช้ Accessibility แทน (แอปธนาคารอาจเตือน)", color = MineShareTokens.TextMuted)
             }
-            OutlinedButton(onClick = accessibility, shape = CircleShape) { Text("เปิดสิทธิ์ควบคุม") }
+        } else if (shizukuLaunch != null) {
+            Button(
+                onClick = {
+                    runCatching {
+                        context.startActivity(shizukuLaunch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("เปิดแอป Shizuku เพื่อเริ่มบริการ", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = accessibility, shape = CircleShape) {
+                Text("ใช้ Accessibility แทน (แอปธนาคารอาจเตือน)", color = MineShareTokens.TextMuted)
+            }
+        } else {
+            Button(
+                onClick = accessibility,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("เปิดสิทธิ์ควบคุมมือถือ", fontWeight = FontWeight.Bold) }
         }
     }
 }

@@ -45,11 +45,12 @@ class AudioBridge(private val context: Context, private val captureChanged: (Boo
             var playing = false
             var lastFrame = 0L
             var nextVolumePoll = 0L
+            val pcmBuffer = FloatArray(1920 * 2)
             while (isActive) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now >= nextVolumePoll) { refreshVolume(); nextVolumePoll = now + if (capturing) 100 else 500 }
-                val samples = NativeBridge.pollAudio()
-                if (samples == null || samples.isEmpty()) {
+                val sampleCount = NativeBridge.pollAudioInto(pcmBuffer)
+                if (sampleCount <= 0) {
                     if (playing && android.os.SystemClock.elapsedRealtime() - lastFrame > 500) {
                         track?.pause()
                         track?.flush()
@@ -75,7 +76,7 @@ class AudioBridge(private val context: Context, private val captureChanged: (Boo
                     track?.play()
                     playing = true
                 }
-                if (focusGranted) track?.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+                if (focusGranted) track?.write(pcmBuffer, 0, sampleCount, AudioTrack.WRITE_BLOCKING)
             }
         }
     }
@@ -105,9 +106,12 @@ class AudioBridge(private val context: Context, private val captureChanged: (Boo
         record.startRecording()
         capturing = true
         captureChanged(true)
+        android.util.Log.i("MineShareAudio", "capture started level=${volume.level}/${volume.maximum} gain=${volume.gain}")
         captureJob = scope.launch {
             val frame = FloatArray(1920)
             var offset = 0
+            var nextStatLog = android.os.SystemClock.elapsedRealtime() + 5000L
+            var peakInWindow = 0f
             while (isActive) {
                 val count = record.read(frame, offset, frame.size - offset, AudioRecord.READ_BLOCKING)
                 if (count < 0) {
@@ -120,9 +124,20 @@ class AudioBridge(private val context: Context, private val captureChanged: (Boo
                 offset += count
                 if (offset == frame.size) {
                     val gain = volume.gain
-                    for (index in frame.indices) frame[index] *= gain
+                    for (index in frame.indices) {
+                        val s = frame[index] * gain
+                        frame[index] = s
+                        val abs = kotlin.math.abs(s)
+                        if (abs > peakInWindow) peakInWindow = abs
+                    }
                     NativeBridge.sendPcm(frame)
                     offset = 0
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now >= nextStatLog) {
+                        android.util.Log.i("MineShareAudio", "capture peak=%.4f level=%d/%d gain=%.2f".format(peakInWindow, volume.level, volume.maximum, gain))
+                        peakInWindow = 0f
+                        nextStatLog = now + 5000L
+                    }
                 }
             }
         }

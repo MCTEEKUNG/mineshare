@@ -346,3 +346,50 @@ fn trusted_reconnect_preserves_another_devices_pairing_prompt() {
     drop(phone);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn poll_fast_move_preserves_ordering_and_coalesces_moves() {
+    let directory =
+        std::env::temp_dir().join(format!("mineshare-android-test-{}", uuid::Uuid::new_v4()));
+    let phone = Engine::start(&directory.join("phone"), "Phone", 1440, 3120).unwrap();
+    // Drain initial identity/snapshot events.
+    while phone.poll().is_some() {}
+
+    phone.push_event_for_test(json!({"type":"input","kind":"move","device_id":"a","dx":10,"dy":-4}));
+    phone.push_event_for_test(json!({"type":"input","kind":"move","device_id":"a","dx":5,"dy":6}));
+    phone.push_event_for_test(json!({"type":"input","kind":"button","button":"Left","down":true}));
+    phone.push_event_for_test(json!({"type":"input","kind":"move","device_id":"a","dx":-3,"dy":2}));
+
+    let mut delta = [0.0f64; 2];
+    assert_eq!(phone.poll_fast_move(&mut delta), 1);
+    assert_eq!(delta, [15.0, 2.0]);
+
+    // Button event must stop fast-path so ordering is strictly preserved.
+    assert_eq!(phone.poll_fast_move(&mut delta), -1);
+    let btn: serde_json::Value = serde_json::from_str(&phone.poll().unwrap()).unwrap();
+    assert_eq!(btn["kind"], "button");
+
+    assert_eq!(phone.poll_fast_move(&mut delta), 1);
+    assert_eq!(delta, [-3.0, 2.0]);
+    assert_eq!(phone.poll_fast_move(&mut delta), 0);
+
+    // Quick micro-benchmark comparing fast path vs JSON string serialization.
+    let iters = 10_000usize;
+    let t0 = Instant::now();
+    for _ in 0..iters {
+        phone.push_event_for_test(json!({"type":"input","kind":"move","device_id":"a","dx":3,"dy":-2}));
+        let _ = phone.poll();
+    }
+    let json_us = t0.elapsed().as_micros();
+
+    let t1 = Instant::now();
+    for _ in 0..iters {
+        phone.push_event_for_test(json!({"type":"input","kind":"move","device_id":"a","dx":3,"dy":-2}));
+        let _ = phone.poll_fast_move(&mut delta);
+    }
+    let fast_us = t1.elapsed().as_micros();
+    eprintln!("BENCH 10k move events: json_poll={json_us}us fast_move={fast_us}us");
+
+    drop(phone);
+    std::fs::remove_dir_all(directory).unwrap();
+}
