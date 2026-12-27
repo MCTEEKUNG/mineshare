@@ -32,6 +32,8 @@ class ShizukuInputController(
     companion object {
         private const val TAG = "MineShareShizuku"
         const val PERMISSION_REQUEST_CODE = 4201
+        private const val EXIT_MARGIN_PX = 24f
+        private const val ENTRY_GRACE_MS = 150L
     }
 
     override val backend: InputBackend = InputBackend.SHIZUKU
@@ -61,6 +63,7 @@ class ShizukuInputController(
     private var visualX = 0f
     private var visualY = 0f
     private var controlled = false
+    private var controlStartedAt = 0L
     private var down = false
     private var downTime = 0L
     private var uhidButtons = 0
@@ -115,8 +118,9 @@ class ShizukuInputController(
             moveScheduled = false
         }
         if (!controlled || (dx == 0f && dy == 0f)) return
-        val sdx = dx * options.sensitivity
-        val sdy = dy * options.sensitivity
+        val logicalScale = if (useUhidMouse) effectiveUhidScale() else options.sensitivity
+        val sdx = dx * logicalScale
+        val sdy = dy * logicalScale
         val nextX = x + sdx
         val nextY = y + sdy
         x = nextX.coerceIn(0f, width - 1f)
@@ -132,14 +136,15 @@ class ShizukuInputController(
                 injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
             }
         }
+        val pastGrace = SystemClock.uptimeMillis() - controlStartedAt >= ENTRY_GRACE_MS
         val crossing = when (returnEdge) {
-            "left" -> nextX < -8
-            "right" -> nextX > width + 8
-            "top" -> nextY < -8
-            "bottom" -> nextY > height + 8
+            "left" -> nextX < -EXIT_MARGIN_PX
+            "right" -> nextX > width + EXIT_MARGIN_PX
+            "top" -> nextY < -EXIT_MARGIN_PX
+            "bottom" -> nextY > height + EXIT_MARGIN_PX
             else -> false
         }
-        if (!down && crossing) {
+        if (!down && pastGrace && crossing) {
             Log.i(TAG, "return_edge=$returnEdge position=$x,$y")
             BridgeState.command("release_input")
             releaseNow()
@@ -344,6 +349,7 @@ class ShizukuInputController(
                         shortcuts.reset()
                     }
                     controlled = true
+                    controlStartedAt = SystemClock.uptimeMillis()
                     returnEdge = peerSides[event.optString("device_id")] ?: "left"
                     val entryX = when (returnEdge) { "left" -> 12.0; "right" -> width - 13.0; else -> width / 2.0 }
                     val entryY = when (returnEdge) { "top" -> 12.0; "bottom" -> height - 13.0; else -> height / 2.0 }
@@ -377,8 +383,9 @@ class ShizukuInputController(
                 "move" -> if (controlled) {
                     val rawDx = event.optDouble("dx").toFloat()
                     val rawDy = event.optDouble("dy").toFloat()
-                    val dx = rawDx * options.sensitivity
-                    val dy = rawDy * options.sensitivity
+                    val logicalScale = if (useUhidMouse) effectiveUhidScale() else options.sensitivity
+                    val dx = rawDx * logicalScale
+                    val dy = rawDy * logicalScale
                     val nextX = x + dx
                     val nextY = y + dy
                     x = nextX.coerceIn(0f, width - 1f)
@@ -391,14 +398,15 @@ class ShizukuInputController(
                             injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
                         }
                     }
+                    val pastGrace = SystemClock.uptimeMillis() - controlStartedAt >= ENTRY_GRACE_MS
                     val crossing = when (returnEdge) {
-                        "left" -> nextX < -8
-                        "right" -> nextX > width + 8
-                        "top" -> nextY < -8
-                        "bottom" -> nextY > height + 8
+                        "left" -> nextX < -EXIT_MARGIN_PX
+                        "right" -> nextX > width + EXIT_MARGIN_PX
+                        "top" -> nextY < -EXIT_MARGIN_PX
+                        "bottom" -> nextY > height + EXIT_MARGIN_PX
                         else -> false
                     }
-                    if (!down && crossing) {
+                    if (!down && pastGrace && crossing) {
                         Log.i(TAG, "return_edge=$returnEdge position=$x,$y")
                         BridgeState.command("release_input")
                         releaseNow()
@@ -628,6 +636,11 @@ class ShizukuInputController(
             uhidButtons = 0
             runCatching { remote?.uhidPark(width, height) }
         }
+    }
+
+    private fun effectiveUhidScale(): Float {
+        val speed = lastAppliedPointerSpeed ?: 0
+        return Math.pow(2.0, speed / 4.0).toFloat()
     }
 
     private fun applyEffectiveUhidPointerSpeed(svc: IShizukuInputService, opts: PointerOptions) {

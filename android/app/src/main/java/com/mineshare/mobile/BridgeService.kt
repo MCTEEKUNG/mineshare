@@ -33,6 +33,7 @@ data class PhonePeer(
     val compatible: Boolean = true,
     val online: Boolean = false,
     val paired: Boolean = false,
+    val side: String = "left",
 )
 data class PhoneState(
     val running: Boolean = false,
@@ -240,10 +241,20 @@ class BridgeService : Service() {
                 val rows = event.optJSONArray("peers") ?: JSONArray()
                 val peers = (0 until rows.length()).map { index ->
                     val p = rows.getJSONObject(index)
-                    PhonePeer(p.getString("device_id"), p.optString("display_name", "Computer"),
-                        p.optString("os"), p.optBoolean("connected"), p.optBoolean("input_active"),
-                        p.optBoolean("send_audio"), p.optBoolean("receive_audio"), p.optBoolean("compatible", true),
-                        p.optBoolean("online", p.optBoolean("connected")), p.optBoolean("paired"))
+                    val peerId = p.getString("device_id")
+                    PhonePeer(
+                        peerId,
+                        p.optString("display_name", "Computer"),
+                        p.optString("os"),
+                        p.optBoolean("connected"),
+                        p.optBoolean("input_active"),
+                        p.optBoolean("send_audio"),
+                        p.optBoolean("receive_audio"),
+                        p.optBoolean("compatible", true),
+                        p.optBoolean("online", p.optBoolean("connected")),
+                        p.optBoolean("paired"),
+                        BridgeState.peerSides[peerId] ?: "left",
+                    )
                 }
                 BridgeState.state.update { it.copy(peers = peers, paused = event.optBoolean("paused", it.paused)) }
             }
@@ -252,7 +263,12 @@ class BridgeService : Service() {
             }
             "input" -> {
                 if (event.optString("kind") == "peer_side") {
-                    BridgeState.peerSides[event.optString("device_id")] = event.optString("side", "left")
+                    val peerId = event.optString("device_id")
+                    val side = event.optString("side", "left").lowercase()
+                    BridgeState.peerSides[peerId] = side
+                    BridgeState.state.update { s ->
+                        s.copy(peers = s.peers.map { if (it.id == peerId) it.copy(side = side) else it })
+                    }
                     shizuku?.accept(event)
                     MineShareAccessibility.instance?.accept(event)
                 } else activeInputController()?.accept(event) ?: run {

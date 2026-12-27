@@ -154,16 +154,23 @@ class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?
     override fun uhidOpen(screenW: Int, screenH: Int, entryX: Int, entryY: Int) {
         if (!uhidAvailable) return
         val wasReady = uhidReady
+        val alignToEntryEdge = {
+            uhidMouse.setButtons(0)
+            // Align ONLY the entry axis to the matching screen edge using a large clamped delta
+            // (so it reaches the edge even at low pointer_speed = -7) without warping the other
+            // axis to a corner — prevents the cursor from ever emerging from the wrong side.
+            when {
+                entryY <= 24 -> uhidMouse.move(0, -16000)
+                entryY >= screenH - 24 -> uhidMouse.move(0, 16000)
+                entryX <= 24 -> uhidMouse.move(-16000, 0)
+                entryX >= screenW - 24 -> uhidMouse.move(16000, 0)
+            }
+        }
         if (!wasReady && uhidMouse.open()) {
             uhidReady = true
-            mainHandler.postDelayed({
-                uhidMouse.move(-screenW.coerceAtLeast(1), -screenH.coerceAtLeast(1))
-                uhidMouse.move(entryX, entryY)
-            }, 60L)
+            mainHandler.postDelayed({ alignToEntryEdge() }, 60L)
         } else if (wasReady) {
-            uhidMouse.setButtons(0)
-            uhidMouse.move(-screenW.coerceAtLeast(1), -screenH.coerceAtLeast(1))
-            uhidMouse.move(entryX, entryY)
+            alignToEntryEdge()
         }
     }
 
@@ -184,10 +191,9 @@ class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?
 
     override fun uhidPark(screenW: Int, screenH: Int) {
         if (!uhidAvailable || !uhidReady) return
+        // Only release held buttons; do NOT warp to the bottom-right corner, which previously
+        // caused the cursor to emerge from the right side on the next top-edge entry.
         uhidMouse.setButtons(0)
-        // Park cursor off the bottom-right corner without tearing down the kernel HID device,
-        // eliminating 60-150ms InputReader re-enumeration stutter on every screen crossing.
-        uhidMouse.move(screenW.coerceAtLeast(1), screenH.coerceAtLeast(1))
     }
 
     override fun uhidClose() {

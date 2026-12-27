@@ -602,11 +602,7 @@ private fun DashboardContentList(
                         }
                     }
                     item {
-                        Text(
-                            "เลื่อนเมาส์ข้ามขอบจอตาม Layout เพื่อเข้ามือถือ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MineShareTokens.TextMuted,
-                        )
+                        WorkspaceArrangementCard(connectedPeers)
                     }
                 }
                 if (connected == 0) {
@@ -849,6 +845,83 @@ private fun HelpCard(index: Int) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WorkspaceArrangementCard(connectedPeers: List<PhonePeer>) {
+    val topPeers = connectedPeers.filter { it.side == "top" }
+    val bottomPeers = connectedPeers.filter { it.side == "bottom" }
+    val leftPeers = connectedPeers.filter { it.side == "left" }
+    val rightPeers = connectedPeers.filter { it.side == "right" }
+    DashboardPanel {
+        Text("พื้นที่การทำงาน (Layout)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            "ตำแหน่งคอมพิวเตอร์เทียบกับหน้าจอมือถือเครื่องนี้ (ปรับฝั่งคอมพิวเตอร์แล้วอัปเดตอัตโนมัติ)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MineShareTokens.TextMuted,
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .surfacePanel(RoundedCornerShape(16.dp), containerColor = MineShareTokens.Canvas, borderColor = MineShareTokens.Elevated)
+                .padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (topPeers.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    topPeers.forEach { WorkspaceNodeBox(it.name, active = true) }
+                }
+                Text("▲ ลากขึ้นขอบบนเพื่อกลับ", style = MaterialTheme.typography.labelSmall, color = MineShareTokens.Accent)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (leftPeers.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+                        leftPeers.forEach { WorkspaceNodeBox(it.name, active = true) }
+                    }
+                    Text("◀", style = MaterialTheme.typography.labelSmall, color = MineShareTokens.Accent)
+                }
+                WorkspaceNodeBox("${Build.MODEL} (เครื่องนี้)", active = false)
+                if (rightPeers.isNotEmpty()) {
+                    Text("▶", style = MaterialTheme.typography.labelSmall, color = MineShareTokens.Accent)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.Start) {
+                        rightPeers.forEach { WorkspaceNodeBox(it.name, active = true) }
+                    }
+                }
+            }
+            if (bottomPeers.isNotEmpty()) {
+                Text("▼ ลากลงขอบล่างเพื่อกลับ", style = MaterialTheme.typography.labelSmall, color = MineShareTokens.Accent)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    bottomPeers.forEach { WorkspaceNodeBox(it.name, active = true) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceNodeBox(label: String, active: Boolean) {
+    Box(
+        Modifier
+            .surfacePanel(
+                RoundedCornerShape(12.dp),
+                containerColor = if (active) MineShareTokens.Accent.copy(alpha = 0.14f) else MineShareTokens.Panel,
+                borderColor = if (active) MineShareTokens.Accent else MineShareTokens.Elevated,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) MineShareTokens.Accent else MineShareTokens.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
