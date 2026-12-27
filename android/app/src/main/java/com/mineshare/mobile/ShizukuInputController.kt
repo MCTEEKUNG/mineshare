@@ -65,7 +65,26 @@ class ShizukuInputController(
     private val peerSides = mutableMapOf<String, String>()
     private var returnEdge = "left"
     private var framePending = false
+    private var framePostedAt = 0L
     private var lastFrame = 0L
+    private val cursorHealth = object : Runnable {
+        override fun run() {
+            if (controlled) {
+                val now = SystemClock.uptimeMillis()
+                if (framePending && now - framePostedAt > 250) {
+                    Log.w(TAG, "cursor frame stalled ${now - framePostedAt} ms; reposting")
+                    Choreographer.getInstance().removeFrameCallback(cursorFrame)
+                    framePending = false
+                }
+                if (!overlay.isAttached) {
+                    overlay.detachImmediate()
+                    overlay.render(visualX, visualY)
+                }
+                showCursor()
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
     private val moveLock = Any()
     private var pendingMoveDx = 0f
     private var pendingMoveDy = 0f
@@ -171,6 +190,7 @@ class ShizukuInputController(
         overlay.updateOptions(options)
         peerSides.putAll(BridgeState.peerSides)
         refreshBounds()
+        handler.post(cursorHealth)
         runCatching {
             Shizuku.addBinderReceivedListenerSticky(binderReceived)
             Shizuku.addBinderDeadListener(binderDead)
@@ -216,6 +236,7 @@ class ShizukuInputController(
     }
 
     fun stop() {
+        handler.removeCallbacks(cursorHealth)
         release()
         handler.post { overlay.detachImmediate() }
         runCatching {
@@ -451,6 +472,7 @@ class ShizukuInputController(
         if (!controlled) return
         if (!framePending) {
             framePending = true
+            framePostedAt = SystemClock.uptimeMillis()
             Choreographer.getInstance().postFrameCallback(cursorFrame)
         }
     }
