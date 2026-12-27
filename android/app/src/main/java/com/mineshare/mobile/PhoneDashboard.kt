@@ -981,6 +981,9 @@ private fun ControlPermissionPanel(
                 shape = CircleShape,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("เชื่อมต่อผ่าน Shizuku (แนะนำ)", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = accessibility, shape = CircleShape) {
+                Text("ใช้ Accessibility แทน (แอปธนาคารอาจเตือน)", color = MineShareTokens.TextMuted)
+            }
         } else if (shizukuLaunch != null) {
             Button(
                 onClick = {
@@ -991,9 +994,15 @@ private fun ControlPermissionPanel(
                 shape = CircleShape,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("เปิดแอป Shizuku เพื่อเริ่มบริการ", fontWeight = FontWeight.Bold) }
-        }
-        TextButton(onClick = accessibility, shape = CircleShape) {
-            Text("ใช้ Accessibility แทน (แอปธนาคารอาจเตือน)", color = MineShareTokens.TextMuted)
+            TextButton(onClick = accessibility, shape = CircleShape) {
+                Text("ใช้ Accessibility แทน (แอปธนาคารอาจเตือน)", color = MineShareTokens.TextMuted)
+            }
+        } else {
+            Button(
+                onClick = accessibility,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("เปิดสิทธิ์ควบคุมมือถือ", fontWeight = FontWeight.Bold) }
         }
     }
 }

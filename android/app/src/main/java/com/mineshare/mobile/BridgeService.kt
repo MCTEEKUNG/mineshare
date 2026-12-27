@@ -222,6 +222,7 @@ class BridgeService : Service() {
     fun hasOverlayPermission(): Boolean = shizuku?.hasOverlayPermission() == true
     fun requestShizukuPermission(): Boolean = shizuku?.requestPermission() == true
     fun updatePointerOptions(options: PointerOptions) { shizuku?.updatePointerOptions(options) }
+    fun clipboardBridge(): ClipboardBridge? = clipboard
     fun openAppSearch() {
         if (shizuku?.isReady == true) {
             shizuku?.openAppSearch()
@@ -308,7 +309,10 @@ class BridgeService : Service() {
                     val autoPaste = clipboard?.pasteFileOnArrival == true
                     clipboard?.pasteFileOnArrival = false
                     clipboard?.applyUriFromPeer(savedUri, name) {
-                        if (autoPaste) shizuku?.triggerPaste()
+                        if (autoPaste) {
+                            if (shizuku?.isReady == true) shizuku?.triggerPaste()
+                            else MineShareAccessibility.instance?.triggerPaste()
+                        }
                     }
                 }
                 BridgeState.state.update {
