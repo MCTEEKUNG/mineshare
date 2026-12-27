@@ -15,59 +15,114 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
-/** Near-black cool surfaces and sky-blue controls keep every Material role on brand. */
+/** Desktop-aligned OLED black and matte neutral surface tokens (matches ui/src/index.css). */
+object MineShareTokens {
+    val Canvas = Color(0xFF000000)
+    val Sidebar = Color(0xFF1B1B1B)
+    val Panel = Color(0xFF2B2B2B)
+    val Elevated = Color(0xFF383838)
+    val Border = Color(0xFF262626)
+    val Hairline = Color.White.copy(alpha = 0.08f)
+    val ControlBorder = Color(0xFF6B6B6B)
+    val Accent = Color(0xFF4DA3FF)
+    val OnAccent = Color(0xFF05111F)
+    val AccentSoft = Color(0xFF4DA3FF).copy(alpha = 0.14f)
+    val Pill = Color(0xFFF5F5F5)
+    val OnPill = Color(0xFF0A0A0A)
+    val TextPrimary = Color(0xFFF5F5F5)
+    val TextMuted = Color(0xFFB3B3B3)
+    val Success = Color(0xFF8FE0B0)
+    val Warning = Color(0xFFF2C879)
+    val Error = Color(0xFFFF9C97)
+    val DotGrid = Color.White.copy(alpha = 0.14f)
+}
+
 private val MineShareColors = darkColorScheme(
-    primary = Color(0xff4da3ff), onPrimary = Color(0xff00213f),
-    primaryContainer = Color(0xff0d3b66), onPrimaryContainer = Color(0xffd3e7ff),
-    secondary = Color(0xffa9c4e4), onSecondary = Color(0xff12304d),
-    secondaryContainer = Color(0xff1f3247), onSecondaryContainer = Color(0xffd4e4f6),
-    tertiary = Color(0xff7fd3e0), onTertiary = Color(0xff00363e),
-    tertiaryContainer = Color(0xff004f5a), onTertiaryContainer = Color(0xffa5eefb),
-    background = Color(0xff0a0c0f), onBackground = Color(0xffe8edf3),
-    surface = Color(0xff13161b), onSurface = Color(0xffe8edf3),
-    surfaceVariant = Color(0xff262c35), onSurfaceVariant = Color(0xffa9b3c0),
-    surfaceTint = Color(0xff4da3ff),
-    surfaceDim = Color(0xff0a0c0f), surfaceBright = Color(0xff262c35),
-    surfaceContainerLowest = Color(0xff060709), surfaceContainerLow = Color(0xff0f1115),
-    surfaceContainer = Color(0xff13161b), surfaceContainerHigh = Color(0xff18202b),
-    surfaceContainerHighest = Color(0xff262c35),
-    outline = Color(0xff7d8896), outlineVariant = Color(0xff333a44),
-    error = Color(0xffffb4ab), onError = Color(0xff690005),
-    errorContainer = Color(0xff93000a), onErrorContainer = Color(0xffffdad6),
-    inverseSurface = Color(0xffe2e7ee), inverseOnSurface = Color(0xff1b2026),
-    inversePrimary = Color(0xff0061a6), scrim = Color.Black,
+    primary = MineShareTokens.Accent,
+    onPrimary = MineShareTokens.OnAccent,
+    primaryContainer = Color(0xFF0D3B66),
+    onPrimaryContainer = Color(0xFFD3E7FF),
+    secondary = Color(0xFFA9C4E4),
+    onSecondary = Color(0xFF12304D),
+    secondaryContainer = MineShareTokens.Elevated,
+    onSecondaryContainer = MineShareTokens.TextPrimary,
+    tertiary = MineShareTokens.Success,
+    onTertiary = Color(0xFF052012),
+    tertiaryContainer = Color(0xFF163826),
+    onTertiaryContainer = MineShareTokens.Success,
+    background = MineShareTokens.Canvas,
+    onBackground = MineShareTokens.TextPrimary,
+    surface = MineShareTokens.Sidebar,
+    onSurface = MineShareTokens.TextPrimary,
+    surfaceVariant = MineShareTokens.Panel,
+    onSurfaceVariant = MineShareTokens.TextMuted,
+    surfaceTint = Color.Transparent,
+    surfaceDim = MineShareTokens.Canvas,
+    surfaceBright = MineShareTokens.Elevated,
+    surfaceContainerLowest = MineShareTokens.Canvas,
+    surfaceContainerLow = MineShareTokens.Sidebar,
+    surfaceContainer = MineShareTokens.Panel,
+    surfaceContainerHigh = MineShareTokens.Elevated,
+    surfaceContainerHighest = Color(0xFF444444),
+    outline = MineShareTokens.ControlBorder,
+    outlineVariant = MineShareTokens.Border,
+    error = MineShareTokens.Error,
+    onError = Color(0xFF3F0A0A),
+    errorContainer = Color(0xFF4A1515),
+    onErrorContainer = Color(0xFFFFDAD6),
+    inverseSurface = MineShareTokens.Pill,
+    inverseOnSurface = MineShareTokens.OnPill,
+    inversePrimary = Color(0xFF0B63C5),
+    scrim = Color.Black,
 )
 
-@Composable fun MineShareTheme(content: @Composable () -> Unit) {
+@Composable
+fun MineShareTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = MineShareColors, content = content)
 }
 
-/** Soft light sources behind the glass. Radial gradients are already soft, so no per-frame blur is needed.
- *  Peak alphas keep primary text on glass at or above WCAG AA (4.87:1 worst case). */
-@Composable fun GlassBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).drawBehind {
-        fun glow(color: Color, alpha: Float, x: Float, y: Float, radius: Float) {
-            val center = Offset(size.width * x, size.height * y)
-            val r = size.minDimension * radius
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = alpha), Color.Transparent), center, r), r, center)
-        }
-        glow(Color(0xff4da3ff), 0.16f, 0.95f, 0.02f, 1.0f)
-        glow(Color(0xff5b6cff), 0.18f, 0.0f, 0.62f, 0.9f)
-        glow(Color(0xff7fd3e0), 0.14f, 1.0f, 0.95f, 0.8f)
-    }) {
-        // Surface used to supply the default text color; keep text light without it.
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { content() }
+val PanelShape = RoundedCornerShape(28.dp)
+val SidebarShape = RoundedCornerShape(28.dp)
+
+/** Solid OLED black canvas with zero colored glows and an optional subtle white dot grid for wide layouts. */
+@Composable
+fun SolidCanvas(
+    modifier: Modifier = Modifier,
+    showDotGrid: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(MineShareTokens.Canvas)
+            .drawBehind {
+                if (!showDotGrid) return@drawBehind
+                val spacing = 16.dp.toPx()
+                val radius = 1.dp.toPx()
+                var x = spacing / 2f
+                while (x < size.width) {
+                    var y = spacing / 2f
+                    while (y < size.height) {
+                        drawCircle(MineShareTokens.DotGrid, radius, Offset(x, y))
+                        y += spacing
+                    }
+                    x += spacing
+                }
+            }
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MineShareTokens.TextPrimary) { content() }
     }
 }
 
-val GlassShape = RoundedCornerShape(24.dp)
-
-/** Frosted pane: a faint white fill plus a light edge that fades from the top, like light catching glass. */
-fun Modifier.glass(shape: Shape = GlassShape, fill: Float = 0.07f): Modifier = clip(shape)
-    .background(Color.White.copy(alpha = fill), shape)
-    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.04f))), shape)
+/** Crisp matte surface card with a subtle neutral hairline border (zero colored glow). */
+fun Modifier.surfacePanel(
+    shape: Shape = PanelShape,
+    containerColor: Color = MineShareTokens.Panel,
+    borderColor: Color = MineShareTokens.Hairline,
+): Modifier = clip(shape)
+    .background(containerColor, shape)
+    .border(1.dp, borderColor, shape)

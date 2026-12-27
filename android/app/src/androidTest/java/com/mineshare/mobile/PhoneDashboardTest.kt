@@ -255,4 +255,95 @@ class PhoneDashboardTest {
         compose.onNodeWithText("เสียงคอมพิวเตอร์ → มือถือ").assertIsDisplayed()
         compose.onNodeWithText("เสียงมือถือ → คอมพิวเตอร์").assertIsDisplayed()
     }
+
+    @Test fun unfoldedZFoldShowsSidebarAndTwoColumnDeviceCards() {
+        val desktop = laptop.copy(id = "fixture-pc", name = "Desktop PC")
+        compose.setContent {
+            MineShareTheme {
+                Box(Modifier.requiredSize(768.dp, 900.dp)) {
+                    PhoneDashboard(
+                        PhoneState(running = true, accessibility = true, peers = listOf(desktop, laptop)),
+                        connect = {}, share = {}, pause = {}, stopAudio = {}, accessibility = {}, rotate = { _, _ -> },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("dashboard-sidebar").assertIsDisplayed()
+        compose.onNodeWithTag("dashboard-bottom-bar").assertDoesNotExist()
+        val pcBounds = compose.onNodeWithText("Desktop PC").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val laptopBounds = compose.onNodeWithText("My laptop").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assert(kotlin.math.abs(pcBounds.top - laptopBounds.top) < 8f) { "Expected Desktop PC and My laptop on the same row" }
+        assert(pcBounds.right <= laptopBounds.left) { "Expected Desktop PC to the left of My laptop" }
+    }
+
+    @Test fun foldedCoverScreenShowsBottomBarAndHidesSidebar() {
+        compose.setContent {
+            Frame {
+                PhoneDashboard(
+                    PhoneState(running = true, accessibility = true, peers = listOf(laptop)),
+                    connect = {}, share = {}, pause = {}, stopAudio = {}, accessibility = {}, rotate = { _, _ -> },
+                )
+            }
+        }
+        compose.onNodeWithTag("dashboard-bottom-bar").assertIsDisplayed()
+        compose.onNodeWithTag("dashboard-sidebar").assertDoesNotExist()
+    }
+
+    @Test fun unfoldedLargeFontCollapsesToSingleColumn() {
+        val desktop = laptop.copy(id = "fixture-pc", name = "Desktop PC")
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                MineShareTheme {
+                    Box(Modifier.requiredSize(768.dp, 900.dp)) {
+                        PhoneDashboard(
+                            PhoneState(running = true, accessibility = true, peers = listOf(desktop, laptop)),
+                            connect = {}, share = {}, pause = {}, stopAudio = {}, accessibility = {}, rotate = { _, _ -> },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("dashboard-sidebar").assertIsDisplayed()
+        val pcBounds = compose.onNodeWithText("Desktop PC").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val laptopBounds = compose.onNodeWithText("My laptop").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assert(pcBounds.bottom <= laptopBounds.top) { "Expected single-column vertical stacking at fontScale 1.5f" }
+    }
+
+    @Test fun unfoldedSidebarSessionActionsStayVisibleWithManyOfflineDevices() {
+        val peers = listOf(laptop.copy(inputActive = true, sendAudio = true)) +
+            (1..30).map { laptop.copy(id = "offline-$it", name = "Offline $it", connected = false, online = false) }
+        compose.setContent {
+            MineShareTheme {
+                Box(Modifier.requiredSize(768.dp, 900.dp)) {
+                    PhoneDashboard(
+                        PhoneState(running = true, accessibility = true, sharingAudio = true, peers = peers),
+                        connect = {}, share = {}, pause = {}, stopAudio = {}, accessibility = {}, rotate = { _, _ -> },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("หยุดรับการควบคุมจากคอมพิวเตอร์").assertIsDisplayed()
+        compose.onNodeWithContentDescription("หยุดแชร์เสียงมือถือ").assertIsDisplayed()
+        compose.onNodeWithContentDescription("พักการเชื่อมต่อทั้งหมด").assertIsDisplayed()
+    }
+
+    @Test fun foldingAndUnfoldingPreservesSelectedTab() {
+        var unfolded by mutableStateOf(true)
+        compose.setContent {
+            MineShareTheme {
+                Box(Modifier.requiredSize(if (unfolded) 768.dp else 360.dp, if (unfolded) 900.dp else 800.dp)) {
+                    PhoneDashboard(
+                        PhoneState(running = true, accessibility = true, peers = listOf(laptop)),
+                        connect = {}, share = {}, pause = {}, stopAudio = {}, accessibility = {}, rotate = { _, _ -> },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("วิธีใช้").performClick().assertIsSelected()
+        compose.runOnIdle { unfolded = false }
+        compose.onNodeWithTag("dashboard-bottom-bar").assertIsDisplayed()
+        compose.onNodeWithText("วิธีใช้").assertIsSelected()
+        compose.onNodeWithText("เริ่มใช้งาน MineShare").assertIsDisplayed()
+    }
 }

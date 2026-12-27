@@ -31,5 +31,6 @@ object PointerPreferences {
             ?.putFloat("motion", options.motionSmoothing)?.putFloat("scroll_speed", options.scrollSpeed)
             ?.putFloat("scroll_smoothing", options.scrollSmoothing)?.putFloat("drag_smoothing", options.dragSmoothing)?.apply()
         MineShareAccessibility.instance?.updatePointerOptions(options)
+        BridgeState.service?.updatePointerOptions(options)
     }
 }

@@ -43,6 +43,30 @@ class ClipboardBridge(
         }
     }
 
+    /**
+     * Temporarily places [text] on the clipboard to paste non-ASCII / Thai text without echoing it
+     * back to the paired PC, then restores the previous text clip after the target app finishes pasting.
+     */
+    fun pasteTransient(text: String, onReadyToPaste: () -> Unit) {
+        mainHandler.post {
+            val previous = currentText()
+            lastAppliedText = text
+            runCatching {
+                manager.setPrimaryClip(ClipData.newPlainText("MineShareInput", text))
+            }.onSuccess {
+                onReadyToPaste()
+                if (previous != null && previous != text) {
+                    mainHandler.postDelayed({
+                        if (currentText() == text) {
+                            lastAppliedText = previous
+                            runCatching { manager.setPrimaryClip(ClipData.newPlainText("MineShare", previous)) }
+                        }
+                    }, 180)
+                }
+            }
+        }
+    }
+
     fun pushLocalNow(): Boolean {
         val text = currentText() ?: return false
         if (text.toByteArray(Charsets.UTF_8).size > 60 * 1024) return false

@@ -4,21 +4,26 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.res.Configuration
 import android.graphics.Path
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.Choreographer
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.FrameLayout
 import org.json.JSONObject
 
 /** Explicitly enabled by the phone owner; only authenticated native sessions reach accept(). */
-class MineShareAccessibility : AccessibilityService() {
+class MineShareAccessibility : AccessibilityService(), PhoneInputController {
     companion object { @Volatile var instance: MineShareAccessibility? = null }
+    override val backend: InputBackend = InputBackend.ACCESSIBILITY
+    override val isReady: Boolean get() = instance != null
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var windows: WindowManager
-    private var cursor: PointerArtwork? = null
+    private lateinit var cursorOverlay: CursorOverlayController
     private var options = PointerOptions()
     private var visualX = 0f
     private var visualY = 0f
@@ -68,9 +73,8 @@ class MineShareAccessibility : AccessibilityService() {
                     framePending = false
                 }
                 // Attach directly: the window must not depend on a frame callback arriving.
-                if (cursor?.isAttachedToWindow != true) {
-                    cursor?.let { runCatching { windows.removeViewImmediate(it) } }
-                    cursor = null
+                if (::cursorOverlay.isInitialized && !cursorOverlay.isAttached) {
+                    cursorOverlay.detachImmediate()
                     renderCursor()
                 }
                 showCursor()
@@ -82,40 +86,56 @@ class MineShareAccessibility : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         windows = getSystemService(WindowManager::class.java)
+        cursorOverlay = CursorOverlayController(this, windows, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
         search = AppSearchOverlay(this, ::rebuildCursor)
         PointerPreferences.initialize(this)
         options = PointerPreferences.state.value
+        cursorOverlay.updateOptions(options)
         peerSides.putAll(BridgeState.peerSides)
         refreshBounds()
         handler.post(cursorHealth)
-        BridgeState.state.value.peers.firstOrNull { it.inputActive && it.connected }?.let {
-            accept(JSONObject().put("kind", "take_control").put("device_id", it.id))
+        if (BridgeState.service?.isShizukuReady() != true) {
+            BridgeState.state.value.peers.firstOrNull { it.inputActive && it.connected }?.let {
+                accept(JSONObject().put("kind", "take_control").put("device_id", it.id))
+            }
         }
-        BridgeState.state.value = BridgeState.state.value.copy(accessibility = true)
+        BridgeState.refreshInputState(accessibility = true)
     }
 
-    fun updatePointerOptions(value: PointerOptions) = handler.post {
-        options = value.normalized()
-        cursor?.options = options
-        showCursor()
+    override fun updatePointerOptions(value: PointerOptions) {
+        handler.post {
+            options = value.normalized()
+            if (::cursorOverlay.isInitialized) cursorOverlay.updateOptions(options)
+            showCursor()
+        }
+    }
+
+    fun shutdownForBankingMode() {
+        handler.post {
+            releaseNow()
+            if (::cursorOverlay.isInitialized) cursorOverlay.detachImmediate()
+            runCatching { disableSelf() }
+        }
     }
 
     fun openAppSearch() = handler.post { search.show() }
 
-    fun refreshBounds() = handler.post {
-        val bounds = windows.maximumWindowMetrics.bounds
-        val changed = width != bounds.width() || height != bounds.height()
-        if (controlled && changed) endContact()
-        val horizontal = if (width > 1) x / (width - 1) else 0.5f
-        val vertical = if (height > 1) y / (height - 1) else 0.5f
-        width = bounds.width()
-        height = bounds.height()
-        x = (horizontal * (width - 1)).coerceIn(0f, (width - 1).toFloat())
-        y = (vertical * (height - 1)).coerceIn(0f, (height - 1).toFloat())
-        visualX = x; visualY = y
-        if (::search.isInitialized) search.resize()
-        showCursor()
-        BridgeState.command("display") { put("width", width).put("height", height) }
+    override fun refreshBounds() {
+        handler.post {
+            val bounds = windows.maximumWindowMetrics.bounds
+            val changed = width != bounds.width() || height != bounds.height()
+            if (controlled && changed) endContact()
+            val horizontal = if (width > 1) x / (width - 1) else 0.5f
+            val vertical = if (height > 1) y / (height - 1) else 0.5f
+            width = bounds.width()
+            height = bounds.height()
+            x = (horizontal * (width - 1)).coerceIn(0f, (width - 1).toFloat())
+            y = (vertical * (height - 1)).coerceIn(0f, (height - 1).toFloat())
+            visualX = x; visualY = y
+            if (::search.isInitialized) search.resize()
+            showCursor()
+            BridgeState.command("display") { put("width", width).put("height", height) }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -123,7 +143,8 @@ class MineShareAccessibility : AccessibilityService() {
         refreshBounds()
     }
 
-    fun accept(event: JSONObject) = handler.post {
+    override fun accept(event: JSONObject) {
+        handler.post {
         when (event.optString("kind")) {
             "peer_side" -> peerSides[event.optString("device_id")] = event.optString("side", event.optString("peer_side", "left")).lowercase()
             "take_control" -> {
@@ -174,6 +195,7 @@ class MineShareAccessibility : AccessibilityService() {
             "text" -> if (controlled && !search.text(event.optString("text"))) inputMethod?.currentInputConnection?.commitText(event.optString("text"), 1, null)
             "key" -> if (controlled) key(event.optInt("code"), event.optBoolean("down"))
         }
+    }
     }
 
     private fun button(button: String, pressed: Boolean) {
@@ -271,65 +293,8 @@ class MineShareAccessibility : AccessibilityService() {
             }
             return
         }
-        val code = when (scan) {
-            1 -> KeyEvent.KEYCODE_ESCAPE
-            14 -> KeyEvent.KEYCODE_DEL
-            15 -> KeyEvent.KEYCODE_TAB
-            28, 96 -> KeyEvent.KEYCODE_ENTER
-            29, 97 -> KeyEvent.KEYCODE_CTRL_LEFT
-            42, 54 -> KeyEvent.KEYCODE_SHIFT_LEFT
-            56, 100 -> KeyEvent.KEYCODE_ALT_LEFT
-            102 -> KeyEvent.KEYCODE_MOVE_HOME
-            103 -> KeyEvent.KEYCODE_DPAD_UP
-            104 -> KeyEvent.KEYCODE_PAGE_UP
-            105 -> KeyEvent.KEYCODE_DPAD_LEFT
-            106 -> KeyEvent.KEYCODE_DPAD_RIGHT
-            107 -> KeyEvent.KEYCODE_MOVE_END
-            108 -> KeyEvent.KEYCODE_DPAD_DOWN
-            109 -> KeyEvent.KEYCODE_PAGE_DOWN
-            111 -> KeyEvent.KEYCODE_FORWARD_DEL
-            125, 126 -> KeyEvent.KEYCODE_META_LEFT
-            else -> {
-                if (meta and (KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON or KeyEvent.META_META_ON) == 0) return
-                when (scan) {
-                    30 -> KeyEvent.KEYCODE_A
-                    48 -> KeyEvent.KEYCODE_B
-                    46 -> KeyEvent.KEYCODE_C
-                    32 -> KeyEvent.KEYCODE_D
-                    18 -> KeyEvent.KEYCODE_E
-                    33 -> KeyEvent.KEYCODE_F
-                    34 -> KeyEvent.KEYCODE_G
-                    35 -> KeyEvent.KEYCODE_H
-                    23 -> KeyEvent.KEYCODE_I
-                    36 -> KeyEvent.KEYCODE_J
-                    37 -> KeyEvent.KEYCODE_K
-                    38 -> KeyEvent.KEYCODE_L
-                    50 -> KeyEvent.KEYCODE_M
-                    49 -> KeyEvent.KEYCODE_N
-                    24 -> KeyEvent.KEYCODE_O
-                    25 -> KeyEvent.KEYCODE_P
-                    16 -> KeyEvent.KEYCODE_Q
-                    19 -> KeyEvent.KEYCODE_R
-                    31 -> KeyEvent.KEYCODE_S
-                    20 -> KeyEvent.KEYCODE_T
-                    22 -> KeyEvent.KEYCODE_U
-                    47 -> KeyEvent.KEYCODE_V
-                    17 -> KeyEvent.KEYCODE_W
-                    45 -> KeyEvent.KEYCODE_X
-                    21 -> KeyEvent.KEYCODE_Y
-                    44 -> KeyEvent.KEYCODE_Z
-                    else -> return
-                }
-            }
-        }
-        val flag = when (code) {
-            KeyEvent.KEYCODE_CTRL_LEFT -> KeyEvent.META_CTRL_ON
-            KeyEvent.KEYCODE_SHIFT_LEFT -> KeyEvent.META_SHIFT_ON
-            KeyEvent.KEYCODE_ALT_LEFT -> KeyEvent.META_ALT_ON
-            KeyEvent.KEYCODE_META_LEFT -> KeyEvent.META_META_ON
-            else -> 0
-        }
-        meta = if (pressed) meta or flag else meta and flag.inv()
+        val code = ScanCodeMapper.mapScanCode(scan, meta) ?: return
+        meta = ScanCodeMapper.updateMeta(meta, code, pressed)
         if (pressed) heldKeys.add(code) else heldKeys.remove(code)
         val now = android.os.SystemClock.uptimeMillis()
         inputMethod?.currentInputConnection?.sendKeyEvent(KeyEvent(now, now,
@@ -343,45 +308,16 @@ class MineShareAccessibility : AccessibilityService() {
         if (!framePending) { framePending = true; framePostedAt = android.os.SystemClock.uptimeMillis(); Choreographer.getInstance().postFrameCallback(cursorFrame) }
     }
 
-    @android.annotation.SuppressLint("RtlHardcoded")
     private fun rebuildCursor() {
-        cursor?.let { runCatching { windows.removeViewImmediate(it) } }
-        cursor = null
+        if (::cursorOverlay.isInitialized) cursorOverlay.detachImmediate()
         showCursor()
     }
 
-    @android.annotation.SuppressLint("RtlHardcoded")
     private fun renderCursor() {
-      try {
-        var view = cursor
-        if (view == null) {
-            view = PointerArtwork(this).also { it.options = options }
-            cursor = view
-            android.util.Log.i("MineShareInput", "cursor window add at ${visualX.toInt()},${visualY.toInt()}")
-            windows.addView(view, WindowManager.LayoutParams(view.artworkWidth, view.artworkHeight,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                android.graphics.PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT })
-        }
-        val params = view.layoutParams as WindowManager.LayoutParams
-        val nextX = (visualX - view.hotspotX).toInt()
-        val nextY = (visualY - view.hotspotY).toInt()
-        if (params.width == view.artworkWidth && params.height == view.artworkHeight && params.x == nextX && params.y == nextY) return
-        params.width = view.artworkWidth
-        params.height = view.artworkHeight
-        params.x = nextX
-        params.y = nextY
-        windows.updateViewLayout(view, params)
-    } catch (error: RuntimeException) {
-        android.util.Log.w("MineShareInput", "cursor window needs reattachment", error)
-        cursor?.let { runCatching { windows.removeViewImmediate(it) } }
-        cursor = null
-        // The health check retries without giving up keyboard/mouse ownership.
-      }
+        if (::cursorOverlay.isInitialized) cursorOverlay.render(visualX, visualY)
     }
 
-    fun release() {
+    override fun release() {
         // Do not enqueue a second cleanup behind a newer take_control event.
         if (Looper.myLooper() == handler.looper) releaseNow() else handler.post { releaseNow() }
     }
@@ -406,8 +342,7 @@ class MineShareAccessibility : AccessibilityService() {
         shortcutGeneration++
         shortcuts.reset()
         releaseKeys()
-        cursor?.let { runCatching { windows.removeView(it) } }
-        cursor = null
+        if (::cursorOverlay.isInitialized) cursorOverlay.hide()
     }
 
     private fun releaseKeys() {
@@ -430,8 +365,9 @@ class MineShareAccessibility : AccessibilityService() {
         BridgeState.command("release_input")
         release()
         if (::search.isInitialized) search.close()
+        if (::cursorOverlay.isInitialized) cursorOverlay.detachImmediate()
         instance = null
-        BridgeState.state.value = BridgeState.state.value.copy(accessibility = false)
+        BridgeState.refreshInputState(accessibility = false)
         super.onDestroy()
     }
 
