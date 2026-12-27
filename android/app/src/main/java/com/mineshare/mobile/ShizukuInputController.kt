@@ -32,8 +32,8 @@ class ShizukuInputController(
     companion object {
         private const val TAG = "MineShareShizuku"
         const val PERMISSION_REQUEST_CODE = 4201
-        private const val EXIT_MARGIN_PX = 24f
-        private const val ENTRY_GRACE_MS = 150L
+        private const val EXIT_OVERSHOOT_PX = 18f
+        private const val ENTRY_GRACE_MS = 120L
     }
 
     override val backend: InputBackend = InputBackend.SHIZUKU
@@ -64,6 +64,7 @@ class ShizukuInputController(
     private var visualY = 0f
     private var controlled = false
     private var controlStartedAt = 0L
+    private var edgeOvershoot = 0f
     private var down = false
     private var downTime = 0L
     private var uhidButtons = 0
@@ -137,15 +138,21 @@ class ShizukuInputController(
             }
         }
         val pastGrace = SystemClock.uptimeMillis() - controlStartedAt >= ENTRY_GRACE_MS
-        val crossing = when (returnEdge) {
-            "left" -> nextX < -EXIT_MARGIN_PX
-            "right" -> nextX > width + EXIT_MARGIN_PX
-            "top" -> nextY < -EXIT_MARGIN_PX
-            "bottom" -> nextY > height + EXIT_MARGIN_PX
-            else -> false
+        val pushed = when (returnEdge) {
+            "left" -> if (nextX < 0f) -nextX else 0f
+            "right" -> if (nextX > width - 1f) nextX - (width - 1f) else 0f
+            "top" -> if (nextY < 0f) -nextY else 0f
+            "bottom" -> if (nextY > height - 1f) nextY - (height - 1f) else 0f
+            else -> 0f
         }
-        if (!down && pastGrace && crossing) {
-            Log.i(TAG, "return_edge=$returnEdge position=$x,$y")
+        if (pushed > 0f && pastGrace && !down) {
+            edgeOvershoot += pushed
+        } else {
+            edgeOvershoot = 0f
+        }
+        if (!down && pastGrace && edgeOvershoot >= EXIT_OVERSHOOT_PX) {
+            Log.i(TAG, "return_edge=$returnEdge position=$x,$y overshoot=$edgeOvershoot")
+            edgeOvershoot = 0f
             BridgeState.command("release_input")
             releaseNow()
         }
@@ -169,7 +176,7 @@ class ShizukuInputController(
             .daemon(false)
             .processNameSuffix("shizuku_input")
             .debuggable(false)
-            .version(5)
+            .version(6)
     }
 
     private val connection = object : ServiceConnection {
@@ -350,6 +357,7 @@ class ShizukuInputController(
                     }
                     controlled = true
                     controlStartedAt = SystemClock.uptimeMillis()
+                    edgeOvershoot = 0f
                     returnEdge = peerSides[event.optString("device_id")] ?: "left"
                     val entryX = when (returnEdge) { "left" -> 12.0; "right" -> width - 13.0; else -> width / 2.0 }
                     val entryY = when (returnEdge) { "top" -> 12.0; "bottom" -> height - 13.0; else -> height / 2.0 }
@@ -399,15 +407,21 @@ class ShizukuInputController(
                         }
                     }
                     val pastGrace = SystemClock.uptimeMillis() - controlStartedAt >= ENTRY_GRACE_MS
-                    val crossing = when (returnEdge) {
-                        "left" -> nextX < -EXIT_MARGIN_PX
-                        "right" -> nextX > width + EXIT_MARGIN_PX
-                        "top" -> nextY < -EXIT_MARGIN_PX
-                        "bottom" -> nextY > height + EXIT_MARGIN_PX
-                        else -> false
+                    val pushed = when (returnEdge) {
+                        "left" -> if (nextX < 0f) -nextX else 0f
+                        "right" -> if (nextX > width - 1f) nextX - (width - 1f) else 0f
+                        "top" -> if (nextY < 0f) -nextY else 0f
+                        "bottom" -> if (nextY > height - 1f) nextY - (height - 1f) else 0f
+                        else -> 0f
                     }
-                    if (!down && pastGrace && crossing) {
-                        Log.i(TAG, "return_edge=$returnEdge position=$x,$y")
+                    if (pushed > 0f && pastGrace && !down) {
+                        edgeOvershoot += pushed
+                    } else {
+                        edgeOvershoot = 0f
+                    }
+                    if (!down && pastGrace && edgeOvershoot >= EXIT_OVERSHOOT_PX) {
+                        Log.i(TAG, "return_edge=$returnEdge position=$x,$y overshoot=$edgeOvershoot")
+                        edgeOvershoot = 0f
                         BridgeState.command("release_input")
                         releaseNow()
                     }
@@ -517,8 +531,8 @@ class ShizukuInputController(
                     PhoneAction.RECENTS -> tapKey(KeyEvent.KEYCODE_APP_SWITCH)
                     PhoneAction.HOME -> tapKey(KeyEvent.KEYCODE_HOME)
                     PhoneAction.BACK -> tapKey(KeyEvent.KEYCODE_BACK)
-                    PhoneAction.ROTATE -> PhoneRotation.apply(context)
-                    PhoneAction.AUTO_ROTATE -> PhoneRotation.apply(context, automatic = true)
+                    PhoneAction.ROTATE -> toggleRotation(automatic = false)
+                    PhoneAction.AUTO_ROTATE -> toggleRotation(automatic = true)
                     PhoneAction.RECOVER_POINTER -> {
                         endTouchContact()
                         x = width / 2f
@@ -615,8 +629,30 @@ class ShizukuInputController(
         if (Looper.myLooper() == handler.looper) releaseNow() else handler.post { releaseNow() }
     }
 
+    private fun toggleRotation(automatic: Boolean) {
+        val svc = remote
+        if (svc != null) {
+            if (automatic) {
+                runCatching { svc.setRotation(true, 0) }
+            } else {
+                val current = runCatching {
+                    Settings.System.getInt(context.contentResolver, Settings.System.USER_ROTATION, 0)
+                }.getOrDefault(0)
+                val next = if (current == android.view.Surface.ROTATION_0 || current == android.view.Surface.ROTATION_180) {
+                    android.view.Surface.ROTATION_90
+                } else {
+                    android.view.Surface.ROTATION_0
+                }
+                runCatching { svc.setRotation(false, next) }
+            }
+        } else {
+            PhoneRotation.apply(context, automatic = automatic)
+        }
+    }
+
     private fun releaseNow() {
         controlled = false
+        edgeOvershoot = 0f
         synchronized(moveLock) {
             pendingMoveDx = 0f
             pendingMoveDy = 0f

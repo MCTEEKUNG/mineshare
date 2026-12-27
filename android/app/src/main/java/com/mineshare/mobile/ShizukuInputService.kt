@@ -215,6 +215,17 @@ class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?
         }.onFailure { Log.w(TAG, "setSystemPointerSpeed failed: ${it.message}") }
     }
 
+    override fun setRotation(automatic: Boolean, rotation: Int) {
+        val cmd = if (automatic) {
+            arrayOf("wm", "user-rotation", "free")
+        } else {
+            arrayOf("wm", "user-rotation", "lock", rotation.coerceIn(0, 3).toString())
+        }
+        runCatching {
+            Runtime.getRuntime().exec(cmd)
+        }.onFailure { Log.w(TAG, "setRotation failed: ${it.message}") }
+    }
+
     override fun destroy() {
         mainHandler.removeCallbacksAndMessages(null)
         uhidReady = false

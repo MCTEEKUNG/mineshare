@@ -22,5 +22,6 @@ interface IShizukuInputService {
     oneway void uhidClose();
     oneway void expandNotifications();
     oneway void setSystemPointerSpeed(int speed);
+    oneway void setRotation(boolean automatic, int rotation);
     void destroy();
 }
