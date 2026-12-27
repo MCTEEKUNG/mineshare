@@ -68,6 +68,7 @@ class ShizukuInputController(
     private var uhidFracY = 0f
     private var uhidScrollV = 0f
     private var uhidScrollH = 0f
+    private var lastAppliedPointerSpeed: Int? = null
     private var meta = 0
     private val heldKeys = mutableSetOf<Int>()
     private val shortcuts = PhoneShortcuts()
@@ -121,7 +122,10 @@ class ShizukuInputController(
         x = nextX.coerceIn(0f, width - 1f)
         y = nextY.coerceIn(0f, height - 1f)
         if (useUhidMouse) {
-            sendUhidMove(sdx, sdy)
+            // Send raw un-quantized deltas to /dev/uhid so low DPI never drops 1px frames
+            // to 0 (which halves cursor refresh rate). Sensitivity is applied in floating-point
+            // inside Android InputFlinger via Settings.System.POINTER_SPEED.
+            sendUhidMove(dx, dy)
         } else {
             showCursor()
             if (down) {
@@ -173,7 +177,8 @@ class ShizukuInputController(
                 Log.i(TAG, "Bound ShizukuInputService uhidMouse=$uhid")
                 if (uhid) {
                     mainHandler.post { overlay.detachImmediate() }
-                    runCatching { svc.setSystemPointerSpeed(options.systemPointerSpeed) }
+                    lastAppliedPointerSpeed = null
+                    applyEffectiveUhidPointerSpeed(svc, options)
                 }
                 onStateChanged()
             }
@@ -271,6 +276,7 @@ class ShizukuInputController(
             Shizuku.removeRequestPermissionResultListener(permissionListener)
         }
         if (bound) {
+            runCatching { remote?.setSystemPointerSpeed(options.systemPointerSpeed) }
             runCatching { remote?.uhidClose() }
             runCatching { remote?.destroy() }
             runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
@@ -278,17 +284,17 @@ class ShizukuInputController(
         }
         remote = null
         useUhidMouse = false
+        lastAppliedPointerSpeed = null
         inputThread.quitSafely()
         onStateChanged()
     }
 
     override fun updatePointerOptions(value: PointerOptions) {
         handler.post {
-            val prevSpeed = options.systemPointerSpeed
             options = value.normalized()
             mainHandler.post { overlay.updateOptions(options) }
-            if (useUhidMouse && options.systemPointerSpeed != prevSpeed) {
-                runCatching { remote?.setSystemPointerSpeed(options.systemPointerSpeed) }
+            if (useUhidMouse) {
+                remote?.let { applyEffectiveUhidPointerSpeed(it, options) }
             }
             if (!useUhidMouse) showCursor()
         }
@@ -369,14 +375,16 @@ class ShizukuInputController(
                     releaseNow()
                 }
                 "move" -> if (controlled) {
-                    val dx = event.optDouble("dx").toFloat() * options.sensitivity
-                    val dy = event.optDouble("dy").toFloat() * options.sensitivity
+                    val rawDx = event.optDouble("dx").toFloat()
+                    val rawDy = event.optDouble("dy").toFloat()
+                    val dx = rawDx * options.sensitivity
+                    val dy = rawDy * options.sensitivity
                     val nextX = x + dx
                     val nextY = y + dy
                     x = nextX.coerceIn(0f, width - 1f)
                     y = nextY.coerceIn(0f, height - 1f)
                     if (useUhidMouse) {
-                        sendUhidMove(dx, dy)
+                        sendUhidMove(rawDx, rawDy)
                     } else {
                         showCursor()
                         if (down) {
@@ -620,6 +628,17 @@ class ShizukuInputController(
             uhidButtons = 0
             runCatching { remote?.uhidPark(width, height) }
         }
+    }
+
+    private fun applyEffectiveUhidPointerSpeed(svc: IShizukuInputService, opts: PointerOptions) {
+        // Android PointerController maps Settings.System.POINTER_SPEED (-7..+7) to ~2^(speed/4)
+        // in floating-point inside InputFlinger, preserving full 120Hz smoothness even at low DPI.
+        val dpiOffset = kotlin.math.round(kotlin.math.ln(opts.sensitivity.toDouble()) / kotlin.math.ln(2.0) * 4.0).toInt()
+        val effective = (dpiOffset + opts.systemPointerSpeed).coerceIn(-7, 7)
+        if (lastAppliedPointerSpeed == effective) return
+        lastAppliedPointerSpeed = effective
+        runCatching { svc.setSystemPointerSpeed(effective) }
+            .onFailure { Log.w(TAG, "setSystemPointerSpeed failed: ${it.message}") }
     }
 
     private fun sendUhidMove(dx: Float, dy: Float) {
