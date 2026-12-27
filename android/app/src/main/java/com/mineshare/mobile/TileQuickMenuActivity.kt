@@ -7,6 +7,7 @@ import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,43 +15,44 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * Compact OLED quick-control popup opened when the user long-presses the MineShare Quick Settings
- * tile (QS_TILE_PREFERENCES). Allows toggling MineShare power/Banking Mode and per-device audio
- * sharing without leaving the current app.
+ * One UI 9–aligned Quick Settings detail sheet opened on long-press of the MineShare QS tile
+ * (QS_TILE_PREFERENCES). Follows the system's dynamic color palette, light/dark mode, and frosted
+ * translucent blur-behind surface so it feels like a native Quick Panel card rather than an app modal.
  */
 class TileQuickMenuActivity : ComponentActivity() {
     private var pendingAudioPeerId: String? = null
 
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
-        startServiceBridge()
-    }
+    ) { startServiceBridge() }
 
     private val recordAudioPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         val peerId = pendingAudioPeerId
-        if (granted && peerId != null) {
-            launchProjection(peerId)
-        } else {
+        if (granted && peerId != null) launchProjection(peerId)
+        else {
             pendingAudioPeerId = null
             BridgeState.error("ยังไม่ได้อนุญาตบันทึกเสียง จึงยังไม่เริ่มแชร์เสียงมือถือ")
         }
@@ -72,19 +74,26 @@ class TileQuickMenuActivity : ComponentActivity() {
                         .putExtra("peer", peer.id)
                         .putExtra("receive", peer.receiveAudio),
                 )
-            }.onFailure {
-                BridgeState.error("เริ่มแชร์เสียงไม่ได้: ${it.message}")
-            }
+            }.onFailure { BridgeState.error("เริ่มแชร์เสียงไม่ได้: ${it.message}") }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Ask WindowManager for genuine frosted blur behind this sheet (matches One UI 9 Quick Panel).
+        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        window.attributes = window.attributes.apply {
+            blurBehindRadius = (48 * resources.displayMetrics.density).toInt()
+        }
         setContent {
-            MineShareTheme {
+            val context = LocalContext.current
+            val dark = isSystemInDarkTheme()
+            val scheme = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            MaterialTheme(colorScheme = scheme) {
                 val state by BridgeState.state.collectAsState()
-                QuickTileMenuContent(
+                OneUiQuickSheet(
                     state = state,
+                    dark = dark,
                     onTogglePower = ::togglePower,
                     onToggleReceive = { peer, enabled ->
                         BridgeState.command("audio_route") {
@@ -163,28 +172,45 @@ class TileQuickMenuActivity : ComponentActivity() {
 }
 
 @Composable
-private fun QuickTileMenuContent(
+private fun OneUiQuickSheet(
     state: PhoneState,
+    dark: Boolean,
     onTogglePower: () -> Unit,
     onToggleReceive: (PhonePeer, Boolean) -> Unit,
     onToggleSend: (PhonePeer) -> Unit,
     onOpenApp: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val active = state.running || state.accessibility || MineShareAccessibility.instance != null
     val connectedPeers = state.peers.filter { it.connected }
     val statusText = when {
         !active -> "ปิดอยู่"
-        state.inputBackend == InputBackend.SHIZUKU -> "Shizuku พร้อม · ไม่ต้องเปิด Accessibility"
+        state.inputBackend == InputBackend.SHIZUKU -> "Shizuku · ไม่ต้องเปิด Accessibility"
         state.accessibility -> "Accessibility พร้อม"
         connectedPeers.isNotEmpty() -> "เชื่อมต่อ ${connectedPeers.size} เครื่อง"
-        else -> "กำลังค้นหาอุปกรณ์…"
+        else -> "กำลังค้นหา…"
     }
-    val dotColor = when {
-        !active -> MineShareTokens.TextMuted
-        connectedPeers.isNotEmpty() -> MineShareTokens.Success
-        else -> MineShareTokens.Accent
+
+    // One UI 9 frosted panel palette: soft neutral glass tint + subtle specular edge.
+    val panelTint = if (dark) {
+        scheme.surfaceContainerHigh.copy(alpha = 0.78f)
+    } else {
+        scheme.surfaceContainerLowest.copy(alpha = 0.84f)
     }
+    val innerTileTint = if (dark) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        Color.Black.copy(alpha = 0.05f)
+    }
+    val rimBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (dark) 0.20f else 0.72f),
+            Color.White.copy(alpha = if (dark) 0.05f else 0.22f),
+        ),
+    )
+    val sheetShape = RoundedCornerShape(32.dp)
+    val tileShape = RoundedCornerShape(24.dp)
 
     Box(
         Modifier
@@ -194,101 +220,100 @@ private fun QuickTileMenuContent(
                 indication = null,
                 onClick = onDismiss,
             )
-            .padding(horizontal = 20.dp, vertical = 32.dp),
-        contentAlignment = Alignment.Center,
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 18.dp, vertical = 20.dp),
+        contentAlignment = Alignment.TopCenter,
     ) {
         Column(
             Modifier
-                .widthIn(max = 420.dp)
+                .widthIn(max = 380.dp)
                 .fillMaxWidth()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {},
                 )
-                .surfacePanel(PanelShape, MineShareTokens.Sidebar, MineShareTokens.Hairline)
-                .padding(20.dp)
+                .clip(sheetShape)
+                .background(panelTint, sheetShape)
+                .border(1.dp, rimBrush, sheetShape)
+                .padding(18.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // One UI 9 Quick Panel header: title left, pill status/toggle right.
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         "MineShare",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MineShareTokens.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-                        Text(
-                            statusText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MineShareTokens.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
+                Switch(
+                    checked = active,
+                    onCheckedChange = { onTogglePower() },
+                )
             }
 
-            if (active) {
-                OutlinedButton(
-                    onClick = onTogglePower,
-                    shape = CircleShape,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MineShareTokens.Error.copy(alpha = 0.55f)),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text("ปิดทั้งหมด (โหมดแอปธนาคาร)", color = MineShareTokens.Error, fontWeight = FontWeight.SemiBold)
-                }
-            } else {
-                Button(
-                    onClick = onTogglePower,
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text("เปิดใช้งาน MineShare", fontWeight = FontWeight.Bold)
+            // Secondary rounded action pill mirrors One UI Quick Panel tile rows.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(tileShape)
+                    .background(if (active) scheme.primaryContainer.copy(alpha = 0.55f) else innerTileTint, tileShape)
+                    .clickable(onClick = onTogglePower)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        if (active) "โหมดแอปธนาคาร (ปิดทั้งหมด)" else "เปิดใช้งาน MineShare",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) scheme.onPrimaryContainer else scheme.onSurface,
+                    )
+                    Text(
+                        if (active) "หยุดบริการ ปิด Accessibility และซ่อนเคอร์เซอร์ทันที"
+                        else "เชื่อมต่อกับคอมพิวเตอร์ที่จับคู่ไว้",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (active) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant,
+                    )
                 }
             }
 
             if (connectedPeers.isNotEmpty()) {
-                HorizontalDivider(color = MineShareTokens.Border)
-                Text(
-                    "แชร์เสียง",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MineShareTokens.TextMuted,
-                )
                 connectedPeers.forEach { peer ->
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .surfacePanel(
-                                androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-                                MineShareTokens.Panel,
-                                MineShareTokens.Hairline,
-                            )
+                            .clip(tileShape)
+                            .background(innerTileTint, tileShape)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             peer.name,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = MineShareTokens.TextPrimary,
+                            color = scheme.onSurface,
                         )
-                        QuickTileSwitch(
+                        OneUiSwitchRow(
                             label = "เสียงคอมพิวเตอร์ → มือถือ",
                             checked = peer.receiveAudio,
                             onChange = { onToggleReceive(peer, it) },
                         )
-                        QuickTileSwitch(
+                        OneUiSwitchRow(
                             label = "เสียงมือถือ → คอมพิวเตอร์",
                             checked = peer.sendAudio && state.sharingAudio,
                             onChange = { onToggleSend(peer) },
@@ -297,32 +322,38 @@ private fun QuickTileMenuContent(
                 }
             } else if (active) {
                 Text(
-                    "ยังไม่มีคอมพิวเตอร์ที่เชื่อมต่อ เลือกเปิดแอปเพื่อตรวจสอบ",
+                    "ยังไม่มีเครื่องที่เชื่อมต่อ — เปิดแอปเพื่อเลือกอุปกรณ์",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MineShareTokens.TextMuted,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
 
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
+                TextButton(
                     onClick = onOpenApp,
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
-                ) { Text("เปิดแอปเต็ม") }
+                ) {
+                    Text("รายละเอียด", color = scheme.onSurface, fontWeight = FontWeight.Medium)
+                }
                 TextButton(
                     onClick = onDismiss,
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f),
-                ) { Text("ปิด") }
+                ) {
+                    Text("เสร็จสิ้น", color = scheme.primary, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun QuickTileSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun OneUiSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -334,7 +365,7 @@ private fun QuickTileSwitch(label: String, checked: Boolean, onChange: (Boolean)
             label,
             Modifier.weight(1f).padding(end = 8.dp),
             style = MaterialTheme.typography.bodyMedium,
-            color = MineShareTokens.TextPrimary,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Switch(checked = checked, onCheckedChange = null)
     }
