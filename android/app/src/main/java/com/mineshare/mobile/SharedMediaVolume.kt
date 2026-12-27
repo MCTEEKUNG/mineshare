@@ -22,6 +22,8 @@ class SharedMediaVolume(private val context: Context) {
     private var provider: VolumeProvider? = null
     @Volatile var gain = model.gain
         private set
+    val level: Int get() = model.level
+    val maximum: Int get() = model.maximum
 
     init {
         // Recover the latest logical level if Android killed the process while
@@ -36,7 +38,13 @@ class SharedMediaVolume(private val context: Context) {
 
     @Synchronized fun updateRouting(remote: Boolean) {
         if (remote && !model.routed) {
-            model.route(current())
+            val currentLevel = current()
+            val initialLevel = if (currentLevel > 0) {
+                currentLevel
+            } else {
+                saved.getInt("level", model.maximum / 2).coerceIn(1, model.maximum)
+            }
+            model.route(initialLevel)
             persist(true)
             manager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
             openSystemVolume()
@@ -44,10 +52,13 @@ class SharedMediaVolume(private val context: Context) {
             val speakerLevel = current()
             if (speakerLevel > 0) {
                 // Another app (e.g. TikTok) raised STREAM_MUSIC while sharing:
-                // keep the requested level for remote gain and re-mute the phone speaker.
-                model.setLevel(speakerLevel)
-                provider?.setCurrentVolume(model.level)
-                persist()
+                // adopt a higher requested level without crushing an existing louder level down to 1,
+                // then immediately re-mute the phone speaker.
+                if (speakerLevel > model.level) {
+                    model.setLevel(speakerLevel)
+                    provider?.setCurrentVolume(model.level)
+                    persist()
+                }
                 manager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
             }
         } else if (!remote && model.routed) {

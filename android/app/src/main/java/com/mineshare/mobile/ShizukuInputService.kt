@@ -1,6 +1,9 @@
 package com.mineshare.mobile
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
@@ -11,25 +14,34 @@ import java.lang.reflect.Method
 import kotlin.system.exitProcess
 
 /**
- * Runs inside Shizuku's privileged UserService process (UID 2000 / shell) to inject system-level
- * MotionEvents and KeyEvents without requiring an enabled AccessibilityService.
+ * Runs inside Shizuku's privileged UserService process (UID 2000 / shell) to:
+ * 1. Create a real kernel virtual HID mouse via `/dev/uhid` (native Android hardware cursor that
+ *    stays visible above Quick Panel / NotificationShade, lockscreen, and all apps with zero
+ *    overlay windows or FLAG_WINDOW_IS_OBSCURED side effects).
+ * 2. Inject system-level MotionEvents (fallback) and KeyEvents without requiring Accessibility.
  */
-class ShizukuInputService : IShizukuInputService.Stub() {
+class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?) : IShizukuInputService.Stub() {
+    @Suppress("unused")
+    constructor() : this(null)
+
     companion object {
         private const val TAG = "MineShareShizuku"
         private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val inputManager: Any?
     private val injectMethod: Method?
     private val motionProps = arrayOf(MotionEvent.PointerProperties().apply { id = 0 })
     private val motionCoords = arrayOf(MotionEvent.PointerCoords())
+    private val uhidAvailable: Boolean = UhidMouse.isAvailable()
+    private val uhidMouse = UhidMouse()
 
     init {
         val (mgr, method) = resolveInjector()
         inputManager = mgr
         injectMethod = method
-        Log.i(TAG, "ShizukuInputService ready=${mgr != null && method != null}")
+        Log.i(TAG, "ShizukuInputService ready=${mgr != null && method != null} uhid=$uhidAvailable")
     }
 
     @SuppressLint("PrivateApi")
@@ -133,7 +145,43 @@ class ShizukuInputService : IShizukuInputService.Stub() {
         inject(event)
     }
 
+    override fun supportsUhidMouse(): Boolean = uhidAvailable
+
+    override fun uhidOpen(screenW: Int, screenH: Int, entryX: Int, entryY: Int) {
+        if (!uhidAvailable) return
+        if (uhidMouse.open()) {
+            // Give InputReader a brief moment to register the newly created HID device,
+            // then snap the hardware cursor to the entry edge.
+            mainHandler.postDelayed({
+                uhidMouse.move(-screenW.coerceAtLeast(1), -screenH.coerceAtLeast(1))
+                uhidMouse.move(entryX, entryY)
+            }, 60L)
+        }
+    }
+
+    override fun uhidMove(dx: Int, dy: Int) {
+        if (!uhidAvailable) return
+        uhidMouse.move(dx, dy)
+    }
+
+    override fun uhidButtons(buttonMask: Int) {
+        if (!uhidAvailable) return
+        uhidMouse.setButtons(buttonMask)
+    }
+
+    override fun uhidScroll(vWheel: Int, hWheel: Int) {
+        if (!uhidAvailable) return
+        uhidMouse.scroll(vWheel, hWheel)
+    }
+
+    override fun uhidClose() {
+        mainHandler.removeCallbacksAndMessages(null)
+        uhidMouse.close()
+    }
+
     override fun destroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        uhidMouse.close()
         exitProcess(0)
     }
 }

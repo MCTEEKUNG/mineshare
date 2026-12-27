@@ -43,6 +43,7 @@ class ShizukuInputController(
     )
 
     @Volatile private var remote: IShizukuInputService? = null
+    @Volatile private var useUhidMouse = false
     @Volatile private var binderAlive = false
     @Volatile private var bound = false
 
@@ -58,6 +59,11 @@ class ShizukuInputController(
     private var controlled = false
     private var down = false
     private var downTime = 0L
+    private var uhidButtons = 0
+    private var uhidFracX = 0f
+    private var uhidFracY = 0f
+    private var uhidScrollV = 0f
+    private var uhidScrollH = 0f
     private var meta = 0
     private val heldKeys = mutableSetOf<Int>()
     private val shortcuts = PhoneShortcuts()
@@ -69,7 +75,7 @@ class ShizukuInputController(
     private var lastFrame = 0L
     private val cursorHealth = object : Runnable {
         override fun run() {
-            if (controlled) {
+            if (controlled && !useUhidMouse) {
                 val now = SystemClock.uptimeMillis()
                 if (framePending && now - framePostedAt > 250) {
                     Log.w(TAG, "cursor frame stalled ${now - framePostedAt} ms; reposting")
@@ -106,9 +112,13 @@ class ShizukuInputController(
         val nextY = y + dy
         x = nextX.coerceIn(0f, width - 1f)
         y = nextY.coerceIn(0f, height - 1f)
-        showCursor()
-        if (down) {
-            injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+        if (useUhidMouse) {
+            sendUhidMove(dx, dy)
+        } else {
+            showCursor()
+            if (down) {
+                injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+            }
         }
         val crossing = when (returnEdge) {
             "left" -> nextX < -8
@@ -142,20 +152,27 @@ class ShizukuInputController(
             .daemon(false)
             .processNameSuffix("shizuku_input")
             .debuggable(false)
-            .version(1)
+            .version(3)
     }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             if (binder != null && binder.pingBinder()) {
-                remote = IShizukuInputService.Stub.asInterface(binder)
-                Log.i(TAG, "Bound ShizukuInputService")
+                val svc = IShizukuInputService.Stub.asInterface(binder)
+                remote = svc
+                val uhid = runCatching { svc.supportsUhidMouse() }.getOrDefault(false)
+                useUhidMouse = uhid
+                Log.i(TAG, "Bound ShizukuInputService uhidMouse=$uhid")
+                if (uhid) {
+                    handler.post { overlay.detachImmediate() }
+                }
                 onStateChanged()
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             remote = null
+            useUhidMouse = false
             bound = false
             Log.i(TAG, "ShizukuInputService disconnected")
             release()
@@ -250,6 +267,7 @@ class ShizukuInputController(
             bound = false
         }
         remote = null
+        useUhidMouse = false
         onStateChanged()
     }
 
@@ -257,7 +275,7 @@ class ShizukuInputController(
         handler.post {
             options = value.normalized()
             overlay.updateOptions(options)
-            showCursor()
+            if (!useUhidMouse) showCursor()
         }
     }
 
@@ -313,21 +331,42 @@ class ShizukuInputController(
                     visualX = x
                     visualY = y
                     lastFrame = 0L
-                    overlay.render(visualX, visualY)
-                    showCursor()
+                    uhidButtons = 0
+                    uhidFracX = 0f
+                    uhidFracY = 0f
+                    uhidScrollV = 0f
+                    uhidScrollH = 0f
+                    if (useUhidMouse) {
+                        runCatching { remote?.uhidOpen(width, height, x.toInt(), y.toInt()) }
+                            .onFailure {
+                                Log.w(TAG, "uhidOpen failed; falling back to overlay: ${it.message}")
+                                useUhidMouse = false
+                                overlay.render(visualX, visualY)
+                                showCursor()
+                            }
+                    } else {
+                        overlay.render(visualX, visualY)
+                        showCursor()
+                    }
                 }
                 "release" -> {
                     Log.i(TAG, "release peer=${event.optString("device_id")}")
                     releaseNow()
                 }
                 "move" -> if (controlled) {
-                    val nextX = x + event.optDouble("dx").toFloat()
-                    val nextY = y + event.optDouble("dy").toFloat()
+                    val dx = event.optDouble("dx").toFloat()
+                    val dy = event.optDouble("dy").toFloat()
+                    val nextX = x + dx
+                    val nextY = y + dy
                     x = nextX.coerceIn(0f, width - 1f)
                     y = nextY.coerceIn(0f, height - 1f)
-                    showCursor()
-                    if (down) {
-                        injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+                    if (useUhidMouse) {
+                        sendUhidMove(dx, dy)
+                    } else {
+                        showCursor()
+                        if (down) {
+                            injectMotion(MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+                        }
                     }
                     val crossing = when (returnEdge) {
                         "left" -> nextX < -8
@@ -349,7 +388,11 @@ class ShizukuInputController(
                     if (dx.isFinite() && dy.isFinite()) {
                         val hScroll = -dx * options.scrollSpeed
                         val vScroll = dy * options.scrollSpeed
-                        injectScroll(x, y, hScroll, vScroll)
+                        if (useUhidMouse) {
+                            sendUhidScroll(vScroll, hScroll)
+                        } else {
+                            injectScroll(x, y, hScroll, vScroll)
+                        }
                     }
                 }
                 "text" -> if (controlled) handleText(event.optString("text"))
@@ -359,6 +402,22 @@ class ShizukuInputController(
     }
 
     private fun handleButton(button: String, pressed: Boolean) {
+        if (useUhidMouse) {
+            when (button.lowercase()) {
+                "left" -> {
+                    down = pressed
+                    uhidButtons = if (pressed) uhidButtons or 0x01 else uhidButtons and 0x01.inv()
+                    runCatching { remote?.uhidButtons(uhidButtons) }
+                }
+                "right" -> {
+                    uhidButtons = if (pressed) uhidButtons or 0x02 else uhidButtons and 0x02.inv()
+                    runCatching { remote?.uhidButtons(uhidButtons) }
+                }
+                "middle" -> if (!pressed) tapKey(KeyEvent.KEYCODE_HOME)
+                "x1" -> if (!pressed) tapKey(KeyEvent.KEYCODE_APP_SWITCH)
+            }
+            return
+        }
         when (button.lowercase()) {
             "right" -> if (!pressed) tapKey(KeyEvent.KEYCODE_BACK)
             "middle" -> if (!pressed) tapKey(KeyEvent.KEYCODE_HOME)
@@ -414,8 +473,12 @@ class ShizukuInputController(
                         y = height / 2f
                         visualX = x
                         visualY = y
-                        overlay.detachImmediate()
-                        showCursor()
+                        if (useUhidMouse) {
+                            runCatching { remote?.uhidOpen(width, height, x.toInt(), y.toInt()) }
+                        } else {
+                            overlay.detachImmediate()
+                            showCursor()
+                        }
                     }
                     PhoneAction.SWITCH_APP -> {
                         tapKey(KeyEvent.KEYCODE_APP_SWITCH)
@@ -469,7 +532,7 @@ class ShizukuInputController(
     }
 
     private fun showCursor() {
-        if (!controlled) return
+        if (!controlled || useUhidMouse) return
         if (!framePending) {
             framePending = true
             framePostedAt = SystemClock.uptimeMillis()
@@ -479,7 +542,12 @@ class ShizukuInputController(
 
     private fun endTouchContact() {
         if (down) {
-            injectMotion(MotionEvent.ACTION_UP, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+            if (useUhidMouse) {
+                uhidButtons = 0
+                runCatching { remote?.uhidButtons(0) }
+            } else {
+                injectMotion(MotionEvent.ACTION_UP, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+            }
             down = false
             downTime = 0L
         }
@@ -509,6 +577,34 @@ class ShizukuInputController(
         shortcutGeneration++
         shortcuts.reset()
         releaseKeys()
+        if (useUhidMouse) {
+            uhidButtons = 0
+            runCatching { remote?.uhidClose() }
+        }
         overlay.hide()
+    }
+
+    private fun sendUhidMove(dx: Float, dy: Float) {
+        uhidFracX += dx
+        uhidFracY += dy
+        val ix = uhidFracX.toInt()
+        val iy = uhidFracY.toInt()
+        if (ix == 0 && iy == 0) return
+        uhidFracX -= ix
+        uhidFracY -= iy
+        runCatching { remote?.uhidMove(ix, iy) }
+            .onFailure { Log.w(TAG, "uhidMove failed: ${it.message}") }
+    }
+
+    private fun sendUhidScroll(vScroll: Float, hScroll: Float) {
+        uhidScrollV += vScroll
+        uhidScrollH += hScroll
+        val iv = uhidScrollV.toInt()
+        val ih = uhidScrollH.toInt()
+        if (iv == 0 && ih == 0) return
+        uhidScrollV -= iv
+        uhidScrollH -= ih
+        runCatching { remote?.uhidScroll(iv, ih) }
+            .onFailure { Log.w(TAG, "uhidScroll failed: ${it.message}") }
     }
 }

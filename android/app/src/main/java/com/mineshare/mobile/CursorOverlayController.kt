@@ -25,6 +25,8 @@ class CursorOverlayController(
     private val windowType: Int,
 ) {
     private val useSmallWindow: Boolean =
+        windowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+    private val requiresOverlayPermission: Boolean =
         windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
     private var host: FrameLayout? = null
@@ -39,9 +41,9 @@ class CursorOverlayController(
     }
 
     @android.annotation.SuppressLint("RtlHardcoded")
-    fun render(visualX: Float, visualY: Float) {
-        if (useSmallWindow && !Settings.canDrawOverlays(context)) {
-            return
+    fun render(visualX: Float, visualY: Float): Boolean {
+        if (requiresOverlayPermission && !Settings.canDrawOverlays(context)) {
+            return false
         }
         try {
             var currentHost = host
@@ -117,9 +119,11 @@ class CursorOverlayController(
                 if (view.translationX != nextX) view.translationX = nextX
                 if (view.translationY != nextY) view.translationY = nextY
             }
+            return true
         } catch (error: RuntimeException) {
             android.util.Log.w("MineShareInput", "cursor window needs reattachment", error)
             detachImmediate()
+            return false
         }
     }
 
