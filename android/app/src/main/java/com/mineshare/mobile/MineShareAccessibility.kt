@@ -335,6 +335,20 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
                     PhoneAction.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
                     PhoneAction.ROTATE -> PhoneRotation.apply(this)
                     PhoneAction.AUTO_ROTATE -> PhoneRotation.apply(this, automatic = true)
+                    PhoneAction.SWITCH_LANGUAGE -> {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        inputMethod?.currentInputConnection?.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_LANGUAGE_SWITCH, 0, 0))
+                        inputMethod?.currentInputConnection?.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_LANGUAGE_SWITCH, 0, 0))
+                    }
+                    PhoneAction.SEARCH_APPS -> {
+                        runCatching {
+                            startActivity(
+                                android.content.Intent()
+                                    .setClassName("com.sec.android.app.launcher", "com.sec.android.app.launcher.search.SearchActivity")
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                            )
+                        }
+                    }
                     PhoneAction.RECOVER_POINTER -> { endContact(); x = width / 2f; y = height / 2f; visualX = x; visualY = y; rebuildCursor() }
                     PhoneAction.SWITCH_APP -> {
                         if (performGlobalAction(GLOBAL_ACTION_RECENTS)) handler.postDelayed({

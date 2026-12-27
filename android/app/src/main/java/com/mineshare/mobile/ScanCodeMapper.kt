@@ -59,10 +59,10 @@ object ScanCodeMapper {
     }
 
     fun modifierFlag(keyCode: Int): Int = when (keyCode) {
-        KeyEvent.KEYCODE_CTRL_LEFT -> KeyEvent.META_CTRL_ON
-        KeyEvent.KEYCODE_SHIFT_LEFT -> KeyEvent.META_SHIFT_ON
-        KeyEvent.KEYCODE_ALT_LEFT -> KeyEvent.META_ALT_ON
-        KeyEvent.KEYCODE_META_LEFT -> KeyEvent.META_META_ON
+        KeyEvent.KEYCODE_CTRL_LEFT -> KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        KeyEvent.KEYCODE_SHIFT_LEFT -> KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        KeyEvent.KEYCODE_ALT_LEFT -> KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+        KeyEvent.KEYCODE_META_LEFT -> KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON
         else -> 0
     }
 

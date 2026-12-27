@@ -567,6 +567,20 @@ impl Engine {
                         .try_send(ControlMsg::ClipboardText(text.to_owned()));
                 }
             }
+            "request_clipboard_file" => {
+                let offer = v["offer"].as_u64().context("missing offer")?;
+                let peer_id = v["device_id"].as_str();
+                let peers = state.peers.lock();
+                if let Some(id) = peer_id {
+                    if let Some(peer) = peers.get(id) {
+                        let _ = peer.control.try_send(ControlMsg::ClipboardFilePaste(offer));
+                    }
+                } else {
+                    for peer in peers.values() {
+                        let _ = peer.control.try_send(ControlMsg::ClipboardFilePaste(offer));
+                    }
+                }
+            }
             "send_file" => {
                 let id = text_field(&v, "device_id")?;
                 let path = PathBuf::from(text_field(&v, "path")?);
@@ -1132,7 +1146,10 @@ async fn session_inner(
         daemon_version: version(),
         screen_w: state.width.load(Ordering::Acquire),
         screen_h: state.height.load(Ordering::Acquire),
-        touchpad_capabilities: TOUCHPAD_CAP_FRAME_INJECT | TOUCHPAD_CAP_ACTION_INJECT,
+        touchpad_capabilities: TOUCHPAD_CAP_FRAME_INJECT
+            | TOUCHPAD_CAP_ACTION_INJECT
+            | STAGED_PASTE_CAPABILITY
+            | CLIPBOARD_PNG_CAPABILITY,
         capabilities: DeviceCapabilities {
             os: "android".into(),
             pointer: true,
@@ -1218,6 +1235,7 @@ async fn run_connected(
 ) -> Result<()> {
     let (mut reader, mut writer) = stream.into_split();
     let mut incoming_files: HashMap<u64, IncomingFile> = HashMap::new();
+    let mut incoming_image: Option<IncomingClipboardImage> = None;
     let (reader_tx, mut reader_rx) = mpsc::channel(64);
     let reader_aead = aead.clone_handle();
     let read_task = tokio::spawn(async move {
@@ -1288,6 +1306,47 @@ async fn run_connected(
                     ControlMsg::SetPeerSide(side)=>state.event(json!({"type":"input","kind":"peer_side","device_id":id,"side":side})),
                     ControlMsg::ClipboardText(text) if text.len() <= 60 * 1024 => {
                         state.event(json!({"type":"clipboard_text","device_id":id,"text":text}));
+                    }
+                    ControlMsg::ClipboardFileOffer(offer) => {
+                        state.event(json!({"type":"clipboard_file_offer","device_id":id,"offer":offer}));
+                    }
+                    ControlMsg::ClipboardImageStart { id: img_id, total_bytes, .. } => {
+                        if total_bytes > 0 && total_bytes <= 25 * 1024 * 1024 {
+                            incoming_image = Some(IncomingClipboardImage {
+                                id: img_id,
+                                expected: total_bytes as usize,
+                                data: Vec::with_capacity((total_bytes as usize).min(4 * 1024 * 1024)),
+                            });
+                        } else {
+                            incoming_image = None;
+                        }
+                    }
+                    ControlMsg::ClipboardImageChunk { id: img_id, offset, data } => {
+                        if let Some(img) = incoming_image.as_mut()
+                            && img.id == img_id
+                            && offset as usize == img.data.len()
+                            && img.data.len().saturating_add(data.len()) <= img.expected
+                        {
+                            img.data.extend_from_slice(&data);
+                        }
+                    }
+                    ControlMsg::ClipboardImageEnd { id: img_id } => {
+                        if let Some(img) = incoming_image.take()
+                            && img.id == img_id
+                            && !img.data.is_empty()
+                        {
+                            let dir = state.directory.join("incoming");
+                            let _ = std::fs::create_dir_all(&dir);
+                            let temp_path = dir.join(format!("clipboard_{img_id}.png"));
+                            if std::fs::write(&temp_path, &img.data).is_ok() {
+                                state.event(json!({
+                                    "type": "clipboard_image",
+                                    "device_id": id,
+                                    "path": temp_path.to_string_lossy(),
+                                    "name": format!("clipboard_{img_id}.png"),
+                                }));
+                            }
+                        }
                     }
                     ControlMsg::FileOffer { id: file_id, name, size_bytes } => {
                         handle_file_offer(&state, id, &mut incoming_files, file_id, &name, size_bytes);
@@ -1367,6 +1426,12 @@ fn input_event(state: &State, id: &str, event: InputEvent) {
     value["type"] = json!("input");
     value["device_id"] = json!(id);
     state.event(value);
+}
+
+struct IncomingClipboardImage {
+    id: u64,
+    expected: usize,
+    data: Vec<u8>,
 }
 
 struct IncomingFile {

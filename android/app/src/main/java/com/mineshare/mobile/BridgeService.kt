@@ -279,12 +279,33 @@ class BridgeService : Service() {
                 }
             }
             "clipboard_text" -> clipboard?.applyFromPeer(event.optString("text"))
+            "clipboard_file_offer" -> {
+                val offer = event.optLong("offer", 0L)
+                val peerId = event.optString("device_id")
+                clipboard?.pendingFileOffer = if (offer != 0L && peerId.isNotEmpty()) peerId to offer else null
+            }
+            "clipboard_image" -> {
+                val path = event.optString("path")
+                val name = event.optString("name", "clipboard.png")
+                val savedUri = FileTransferBridge.saveMediaOrDownload(this, path, name)
+                if (savedUri != null) {
+                    clipboard?.applyUriFromPeer(savedUri, name)
+                    BridgeState.state.update { it.copy(lastFileStatus = "คัดลอกรูป $name ลงคลิปบอร์ดแล้ว") }
+                }
+            }
             "file_received" -> {
                 val path = event.optString("path")
                 val name = event.optString("name", "file")
-                val saved = FileTransferBridge.saveToDownloads(this, path, name)
+                val savedUri = FileTransferBridge.saveMediaOrDownload(this, path, name)
+                if (savedUri != null) {
+                    val autoPaste = clipboard?.pasteFileOnArrival == true
+                    clipboard?.pasteFileOnArrival = false
+                    clipboard?.applyUriFromPeer(savedUri, name) {
+                        if (autoPaste) shizuku?.triggerPaste()
+                    }
+                }
                 BridgeState.state.update {
-                    it.copy(lastFileStatus = if (saved != null) "บันทึกไฟล์ $name แล้ว" else "รับไฟล์ $name ล้มเหลว")
+                    it.copy(lastFileStatus = if (savedUri != null) "บันทึกและคัดลอก $name แล้ว" else "รับไฟล์ $name ล้มเหลว")
                 }
             }
             "file_progress" -> {

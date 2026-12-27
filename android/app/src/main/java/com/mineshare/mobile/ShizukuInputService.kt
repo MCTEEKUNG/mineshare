@@ -226,6 +226,23 @@ class ShizukuInputService(@Suppress("UNUSED_PARAMETER") serviceContext: Context?
         }.onFailure { Log.w(TAG, "setRotation failed: ${it.message}") }
     }
 
+    override fun openAppSearch() {
+        val launched = runCatching {
+            val proc = Runtime.getRuntime().exec(
+                arrayOf(
+                    "am", "start",
+                    "-n", "com.sec.android.app.launcher/.search.SearchActivity",
+                    "--activity-clear-top",
+                ),
+            )
+            proc.waitFor() == 0
+        }.getOrDefault(false)
+        if (!launched) {
+            injectKey(KeyEvent.KEYCODE_SEARCH, true, 0)
+            injectKey(KeyEvent.KEYCODE_SEARCH, false, 0)
+        }
+    }
+
     override fun destroy() {
         mainHandler.removeCallbacksAndMessages(null)
         uhidReady = false

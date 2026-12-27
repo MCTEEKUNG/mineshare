@@ -176,7 +176,7 @@ class ShizukuInputController(
             .daemon(false)
             .processNameSuffix("shizuku_input")
             .debuggable(false)
-            .version(6)
+            .version(7)
     }
 
     private val connection = object : ServiceConnection {
@@ -533,6 +533,9 @@ class ShizukuInputController(
                     PhoneAction.BACK -> tapKey(KeyEvent.KEYCODE_BACK)
                     PhoneAction.ROTATE -> toggleRotation(automatic = false)
                     PhoneAction.AUTO_ROTATE -> toggleRotation(automatic = true)
+                    PhoneAction.SWITCH_LANGUAGE -> tapKey(KeyEvent.KEYCODE_LANGUAGE_SWITCH)
+                    PhoneAction.SEARCH_APPS -> runCatching { remote?.openAppSearch() }
+                        .onFailure { tapKey(KeyEvent.KEYCODE_SEARCH) }
                     PhoneAction.RECOVER_POINTER -> {
                         endTouchContact()
                         x = width / 2f
@@ -559,9 +562,30 @@ class ShizukuInputController(
             return
         }
         val code = ScanCodeMapper.mapScanCode(scan, meta) ?: return
+        if (code == KeyEvent.KEYCODE_V && pressed && (meta and KeyEvent.META_CTRL_ON) != 0) {
+            val bridge = clipboard()
+            val offer = bridge?.pendingFileOffer
+            if (bridge != null && offer != null) {
+                bridge.pendingFileOffer = null
+                bridge.pasteFileOnArrival = true
+                BridgeState.command("request_clipboard_file") {
+                    put("device_id", offer.first)
+                    put("offer", offer.second)
+                }
+                return
+            }
+        }
         meta = ScanCodeMapper.updateMeta(meta, code, pressed)
         if (pressed) heldKeys.add(code) else heldKeys.remove(code)
         injectKey(code, pressed, meta)
+    }
+
+    fun triggerPaste() {
+        handler.post {
+            if (controlled) {
+                tapKey(KeyEvent.KEYCODE_PASTE)
+            }
+        }
     }
 
     private fun injectMotion(action: Int, x: Float, y: Float, source: Int) {

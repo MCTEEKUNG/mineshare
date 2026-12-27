@@ -23,5 +23,6 @@ interface IShizukuInputService {
     oneway void expandNotifications();
     oneway void setSystemPointerSpeed(int speed);
     oneway void setRotation(boolean automatic, int rotation);
+    oneway void openAppSearch();
     void destroy();
 }
