@@ -359,7 +359,11 @@ class MineShareAccessibility : AccessibilityService(), PhoneInputController {
             }
             return
         }
-        val code = ScanCodeMapper.mapScanCode(scan, meta) ?: return
+        val code = if (pressed) {
+            ScanCodeMapper.mapScanCode(scan, meta)
+        } else {
+            ScanCodeMapper.mapScanCodeForRelease(scan, meta, heldKeys)
+        } ?: return
         meta = ScanCodeMapper.updateMeta(meta, code, pressed)
         if (pressed) heldKeys.add(code) else heldKeys.remove(code)
         val now = android.os.SystemClock.uptimeMillis()

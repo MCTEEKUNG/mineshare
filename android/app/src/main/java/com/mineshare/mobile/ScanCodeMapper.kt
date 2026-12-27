@@ -9,6 +9,16 @@ object ScanCodeMapper {
 
     fun hasActiveModifier(metaState: Int): Boolean = (metaState and MODIFIER_MASK) != 0
 
+    /**
+     * Resolves a scan code on key-up even if the user released Ctrl/Alt a few milliseconds
+     * before releasing the letter key (e.g. Ctrl+C -> Ctrl up -> C up), preventing stuck keys.
+     */
+    fun mapScanCodeForRelease(scan: Int, metaState: Int, heldKeys: Set<Int>): Int? {
+        mapScanCode(scan, metaState)?.let { return it }
+        val withCtrl = mapScanCode(scan, KeyEvent.META_CTRL_ON) ?: return null
+        return withCtrl.takeIf { it in heldKeys }
+    }
+
     fun mapScanCode(scan: Int, metaState: Int): Int? = when (scan) {
         1 -> KeyEvent.KEYCODE_ESCAPE
         14 -> KeyEvent.KEYCODE_DEL

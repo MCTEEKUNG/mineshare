@@ -47,4 +47,48 @@ class PhoneShortcutsTest {
         assertTrue(keys.key(1, false).consumed)
         assertFalse(keys.key(29, true).consumed)
     }
+
+    @Test fun altShiftSwitchesLanguageOncePerChordInEitherOrder() {
+        val keys = PhoneShortcuts()
+        // Alt then Shift
+        assertNull(keys.key(56, true).action)
+        val d1 = keys.key(42, true)
+        assertTrue(d1.consumed)
+        assertEquals(PhoneAction.SWITCH_LANGUAGE, d1.action)
+        // Key repeat while held must not double-fire
+        assertNull(keys.key(42, true).action)
+        assertTrue(keys.key(42, false).consumed)
+        keys.key(56, false)
+
+        // Shift then Alt
+        assertNull(keys.key(42, true).action)
+        val d2 = keys.key(56, true)
+        assertTrue(d2.consumed)
+        assertEquals(PhoneAction.SWITCH_LANGUAGE, d2.action)
+        keys.key(56, false)
+        keys.key(42, false)
+
+        // Ctrl+Alt+Shift must NOT trigger SWITCH_LANGUAGE (belongs to Ctrl+Alt+Shift+O)
+        keys.key(29, true)
+        keys.key(56, true)
+        assertNull(keys.key(42, true).action)
+        assertEquals(PhoneAction.AUTO_ROTATE, keys.key(24, true).action)
+    }
+
+    @Test fun ctrlFOpensUniversalAppSearchAndDoesNotBlockCtrlACV() {
+        val keys = PhoneShortcuts()
+        keys.key(29, true)
+        val f = keys.key(33, true)
+        assertTrue(f.consumed)
+        assertEquals(PhoneAction.SEARCH_APPS, f.action)
+        assertNull(keys.key(33, true).action)
+        assertTrue(keys.key(33, false).consumed)
+
+        // Ctrl+A (30), Ctrl+C (46), Ctrl+V (47), Ctrl+X (45), Ctrl+Z (44) pass through to Android apps
+        for (scan in listOf(30, 46, 47, 45, 44)) {
+            assertFalse("scan $scan should pass through", keys.key(scan, true).consumed)
+            assertFalse("scan $scan release should pass through", keys.key(scan, false).consumed)
+        }
+        keys.key(29, false)
+    }
 }

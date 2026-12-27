@@ -782,7 +782,7 @@ private fun ControlAndAudioSettingsPanel(
             }
         }
         if (state.accessibility) {
-            TextButton(onClick = { MineShareAccessibility.instance?.openAppSearch() }) {
+            TextButton(onClick = { BridgeState.service?.openAppSearch() ?: MineShareAccessibility.instance?.openAppSearch() }) {
                 Text("ค้นหาแอปบนมือถือ")
             }
         }
@@ -824,12 +824,15 @@ private fun HelpCard(index: Int) {
         else -> DashboardPanel {
             Text("คีย์ลัด เมื่อเมาส์อยู่บนมือถือ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             listOf(
-                "Windows แล้วพิมพ์ชื่อแอป" to "ค้นหาแอป · Enter เพื่อเปิด",
-                "Alt+Tab" to "สลับแอป",
-                "Windows+D" to "หน้าหลัก",
-                "Esc" to "ย้อนกลับ",
-                "Ctrl+Alt+O" to "สลับแนวจอ",
-                "Ctrl+Alt+Shift+O" to "หมุนจออัตโนมัติ",
+                "Ctrl+F" to "ค้นหาแอปทั้งหมด (Finder) จากหน้าไหนก็ได้",
+                "Alt+Shift" to "สลับภาษาคีย์บอร์ด (ไทย ↔ อังกฤษ)",
+                "Ctrl+A / C / V / X / Z" to "เลือกทั้งหมด / คัดลอก / วางข้อความ รูป วิดีโอ และไฟล์จากคอม",
+                "Windows" to "เปิดหน้าแอปที่เปิดล่าสุด (Recents)",
+                "Alt+Tab" to "สลับแอปก่อนหน้า",
+                "Windows+D" to "กลับหน้าหลัก (Home)",
+                "Esc" to "ย้อนกลับ (Back)",
+                "Ctrl+Alt+O" to "หมุนจอวนครบ 4 ทิศ (0° → 90° → 180° → 270°)",
+                "Ctrl+Alt+Shift+O" to "กลับเป็นหมุนจออัตโนมัติ",
                 "Ctrl+Alt+Space" to "เรียกเคอร์เซอร์กลับกลางจอ",
             ).forEach { (key, action) ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

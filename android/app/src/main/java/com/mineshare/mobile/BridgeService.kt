@@ -222,6 +222,13 @@ class BridgeService : Service() {
     fun hasOverlayPermission(): Boolean = shizuku?.hasOverlayPermission() == true
     fun requestShizukuPermission(): Boolean = shizuku?.requestPermission() == true
     fun updatePointerOptions(options: PointerOptions) { shizuku?.updatePointerOptions(options) }
+    fun openAppSearch() {
+        if (shizuku?.isReady == true) {
+            shizuku?.openAppSearch()
+        } else {
+            MineShareAccessibility.instance?.openAppSearch()
+        }
+    }
 
     private fun activeInputController(): PhoneInputController? = when {
         shizuku?.isReady == true -> shizuku

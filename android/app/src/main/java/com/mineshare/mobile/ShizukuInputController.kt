@@ -575,7 +575,11 @@ class ShizukuInputController(
             }
             return
         }
-        val code = ScanCodeMapper.mapScanCode(scan, meta) ?: return
+        val code = if (pressed) {
+            ScanCodeMapper.mapScanCode(scan, meta)
+        } else {
+            ScanCodeMapper.mapScanCodeForRelease(scan, meta, heldKeys)
+        } ?: return
         if (code == KeyEvent.KEYCODE_V && pressed && (meta and KeyEvent.META_CTRL_ON) != 0) {
             val bridge = clipboard()
             val offer = bridge?.pendingFileOffer
@@ -599,6 +603,13 @@ class ShizukuInputController(
             if (controlled) {
                 tapKey(KeyEvent.KEYCODE_PASTE)
             }
+        }
+    }
+
+    fun openAppSearch() {
+        handler.post {
+            runCatching { remote?.openAppSearch() }
+                .onFailure { tapKey(KeyEvent.KEYCODE_SEARCH) }
         }
     }
 
