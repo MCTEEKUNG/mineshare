@@ -120,9 +120,10 @@ class MainActivity : ComponentActivity() {
                 }
                 // Connect on its own when the app opens, unless the user paused it.
                 LaunchedEffect(Unit) { if (!state.running && !ConnectionPrefs.paused(this@MainActivity)) requestStart() }
-                // Mouse crossing needs the accessibility service: take the user straight to its switch once.
-                LaunchedEffect(state.accessibility, state.peers.count { it.connected }) {
-                    if (!state.accessibility && state.peers.any { it.connected } && !accessibilityPrompted) {
+                // Mouse crossing needs either Shizuku or Accessibility: only jump to Accessibility when Shizuku isn't available.
+                LaunchedEffect(state.accessibility, state.inputBackend, state.shizukuAvailable, state.peers.count { it.connected }) {
+                    val hasControl = state.accessibility || state.inputBackend != InputBackend.NONE
+                    if (!hasControl && !state.shizukuAvailable && state.peers.any { it.connected } && !accessibilityPrompted) {
                         accessibilityPrompted = true
                         openAccessibilitySettings()
                     }
@@ -137,7 +138,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        BridgeState.state.value = BridgeState.state.value.copy(accessibility = MineShareAccessibility.instance != null)
+        BridgeState.refreshInputState()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -250,6 +251,40 @@ class MainActivity : ComponentActivity() {
         }.onFailure { clearPendingAudio(); BridgeState.error("เปิดหน้ายืนยันแชร์เสียงไม่ได้: ${it.message}") }
     }
 
+    private fun openOverlaySettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            android.net.Uri.parse("package:$packageName"),
+        )
+        runCatching { startActivity(intent) }.onFailure {
+            BridgeState.error("เปิดหน้าอนุญาตแสดงผลทับแอปอื่นไม่ได้: ${it.message}")
+        }
+    }
+
+    private fun requestShizuku() {
+        val service = BridgeState.service
+        if (service == null) {
+            requestStart()
+            return
+        }
+        if (!service.requestShizukuPermission()) {
+            BridgeState.error("ยังไม่พบ Shizuku ทำงานอยู่ กรุณาเปิดแอป Shizuku และกดเริ่มบริการก่อน")
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            openOverlaySettings()
+        }
+    }
+
+    private fun bankingModeStop() {
+        ConnectionPrefs.setPaused(this, true)
+        MineShareAccessibility.instance?.shutdownForBankingMode()
+        runCatching {
+            startService(Intent(this, BridgeService::class.java).setAction("banking_mode_stop"))
+        }
+        finishAndRemoveTask()
+    }
+
     @Composable private fun PhoneHome(state: PhoneState, connect: () -> Unit, share: (PhonePeer) -> Unit) {
         PhoneDashboard(state, connect, share,
             pause = { setPaused(true) },
@@ -258,7 +293,10 @@ class MainActivity : ComponentActivity() {
             accessibility = { openAccessibilitySettings() },
             rotate = { portrait, auto -> PhoneRotation.apply(this, portrait, auto) },
             pendingAudioPeerId = pendingAudioPeerId,
-            pendingAudioMessage = if (pendingAudioStage == "starting") "กำลังเริ่มแชร์เสียง…" else "รออนุญาตจาก Android…")
+            pendingAudioMessage = if (pendingAudioStage == "starting") "กำลังเริ่มแชร์เสียง…" else "รออนุญาตจาก Android…",
+            shizuku = { requestShizuku() },
+            overlayPermission = { openOverlaySettings() },
+            bankingStop = { bankingModeStop() })
     }
 
     @Composable private fun PairingDialog(pairing: JSONObject, error: String?) {

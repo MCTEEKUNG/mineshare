@@ -49,6 +49,9 @@ fun PhoneDashboard(
     rotate: (Boolean?, Boolean) -> Unit,
     pendingAudioPeerId: String? = null,
     pendingAudioMessage: String = "รออนุญาตจาก Android…",
+    shizuku: () -> Unit = {},
+    overlayPermission: () -> Unit = {},
+    bankingStop: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var forget by remember { mutableStateOf<PhonePeer?>(null) }
@@ -121,6 +124,9 @@ fun PhoneDashboard(
                             rotate = rotate,
                             pendingAudioPeerId = pendingAudioPeerId,
                             pendingAudioMessage = pendingAudioMessage,
+                            shizuku = shizuku,
+                            overlayPermission = overlayPermission,
+                            bankingStop = bankingStop,
                             onForget = { forget = it },
                         )
                     }
@@ -161,6 +167,9 @@ fun PhoneDashboard(
                             rotate = rotate,
                             pendingAudioPeerId = pendingAudioPeerId,
                             pendingAudioMessage = pendingAudioMessage,
+                            shizuku = shizuku,
+                            overlayPermission = overlayPermission,
+                            bankingStop = bankingStop,
                             onForget = { forget = it },
                         )
                     }
@@ -503,6 +512,9 @@ private fun DashboardContentList(
     rotate: (Boolean?, Boolean) -> Unit,
     pendingAudioPeerId: String?,
     pendingAudioMessage: String,
+    shizuku: () -> Unit,
+    overlayPermission: () -> Unit,
+    bankingStop: () -> Unit,
     onForget: (PhonePeer) -> Unit,
 ) {
     LazyColumn(
@@ -571,8 +583,9 @@ private fun DashboardContentList(
 
         when (destination) {
             0 -> {
-                if (!state.accessibility && connected > 0) {
-                    item { ControlPermissionPanel(blocking = true, accessibility) }
+                val hasControl = state.accessibility || state.inputBackend != InputBackend.NONE
+                if (!hasControl && connected > 0) {
+                    item { ControlPermissionPanel(blocking = true, state = state, accessibility = accessibility, shizuku = shizuku) }
                 }
                 val connectedPeers = state.peers.filter { it.connected }
                 if (connectedPeers.isNotEmpty()) {
@@ -615,8 +628,8 @@ private fun DashboardContentList(
                         }
                     }
                 }
-                if (!state.accessibility && connected == 0) {
-                    item { ControlPermissionPanel(blocking = false, accessibility) }
+                if (!hasControl && connected == 0) {
+                    item { ControlPermissionPanel(blocking = false, state = state, accessibility = accessibility, shizuku = shizuku) }
                 }
                 val disconnectedPeers = state.peers.filterNot { it.connected }
                 if (connectedPeers.isEmpty() || disconnectedPeers.isNotEmpty()) {
@@ -664,7 +677,7 @@ private fun DashboardContentList(
                     item { DashboardPanel { PointerSettingsPanel() } }
                     item { RotationPanel(rotate) }
                 }
-                item { ControlAndAudioSettingsPanel(state, accessibility) }
+                item { ControlAndAudioSettingsPanel(state, accessibility, shizuku, overlayPermission, bankingStop) }
             }
 
             else -> {
@@ -723,18 +736,55 @@ private fun RotationPanel(rotate: (Boolean?, Boolean) -> Unit) {
 }
 
 @Composable
-private fun ControlAndAudioSettingsPanel(state: PhoneState, accessibility: () -> Unit) {
+private fun ControlAndAudioSettingsPanel(
+    state: PhoneState,
+    accessibility: () -> Unit,
+    shizuku: () -> Unit,
+    overlayPermission: () -> Unit,
+    bankingStop: () -> Unit,
+) {
     DashboardPanel {
         Text("การควบคุมและเสียง", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(if (state.accessibility) "พร้อมรับเมาส์และคีย์บอร์ด" else "ยังไม่ได้เปิดสิทธิ์ควบคุม")
-        if (!state.accessibility) {
+        Text(
+            when {
+                state.inputBackend == InputBackend.SHIZUKU ->
+                    "พร้อมควบคุมผ่าน Shizuku · ไม่ต้องเปิด Accessibility (ปลอดภัยกับแอปธนาคาร)"
+                state.accessibility ->
+                    "พร้อมรับเมาส์และคีย์บอร์ด (Accessibility)"
+                else ->
+                    "ยังไม่ได้เปิดสิทธิ์ควบคุม"
+            },
+        )
+        if (state.inputBackend == InputBackend.SHIZUKU && !state.overlayGranted) {
             Text(
-                "เลือก “ควบคุมด้วย MineShare” ในหมวดแอปที่ติดตั้งหรือแอปที่ดาวน์โหลด เปิดใช้งาน แล้วกลับมาที่นี่",
+                "อนุญาต “แสดงทับแอปอื่น” เพื่อให้เห็นลูกศรเมาส์ขณะควบคุมผ่าน Shizuku",
                 style = MaterialTheme.typography.bodySmall,
-                color = MineShareTokens.TextMuted,
+                color = MineShareTokens.Warning,
             )
+            Button(onClick = overlayPermission, shape = CircleShape) { Text("อนุญาตแสดงเคอร์เซอร์") }
         }
-        OutlinedButton(onClick = accessibility, shape = CircleShape) { Text("ตั้งค่าสิทธิ์ควบคุม") }
+        if (state.inputBackend != InputBackend.SHIZUKU) {
+            if (state.shizukuAvailable) {
+                Button(onClick = shizuku, shape = CircleShape) { Text("เชื่อมต่อผ่าน Shizuku") }
+            }
+            if (!state.accessibility) {
+                Text(
+                    "เลือกเชื่อมต่อผ่าน Shizuku เพื่อไม่ต้องเปิด Accessibility หรือเลือก “ควบคุมด้วย MineShare” ในหมวดแอปที่ติดตั้งหรือแอปที่ดาวน์โหลด",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MineShareTokens.TextMuted,
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = accessibility, shape = CircleShape) { Text("ตั้งค่าสิทธิ์ควบคุม") }
+            if (state.running || state.accessibility || state.inputBackend != InputBackend.NONE) {
+                OutlinedButton(
+                    onClick = bankingStop,
+                    shape = CircleShape,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MineShareTokens.Error.copy(alpha = 0.55f)),
+                ) { Text("โหมดแอปธนาคาร (ปิดทั้งหมด)", color = MineShareTokens.Error) }
+            }
+        }
         if (state.accessibility) {
             TextButton(onClick = { MineShareAccessibility.instance?.openAppSearch() }) {
                 Text("ค้นหาแอปบนมือถือ")
@@ -818,9 +868,18 @@ private fun DashboardPanel(
 }
 
 @Composable
-private fun ControlPermissionPanel(blocking: Boolean, accessibility: () -> Unit) {
+private fun ControlPermissionPanel(
+    blocking: Boolean,
+    state: PhoneState,
+    accessibility: () -> Unit,
+    shizuku: () -> Unit,
+) {
     val explanation = (if (blocking) "ตอนนี้เมาส์จากคอมพิวเตอร์ข้ามมาที่มือถือไม่ได้ " else "") +
-        "ในหน้าการช่วยเหลือการเข้าถึง เลือก “ควบคุมด้วย MineShare” เปิดใช้งาน แล้วกลับมาที่นี่ เพื่อใช้เมาส์คลิกและคีย์บอร์ดพิมพ์บนมือถือ หากไม่พบ ให้ดูหมวดแอปที่ติดตั้งหรือแอปที่ดาวน์โหลด"
+        if (state.shizukuAvailable) {
+            "ตรวจพบ Shizuku ทำงานอยู่ แตะเชื่อมต่อผ่าน Shizuku เพื่อคุมมือถือโดยไม่ต้องเปิด Accessibility (เหมาะกับแอปธนาคาร) หรือเปิดสิทธิ์ควบคุมแบบเดิม"
+        } else {
+            "ในหน้าการช่วยเหลือการเข้าถึง เลือก “ควบคุมด้วย MineShare” เปิดใช้งาน แล้วกลับมาที่นี่ เพื่อใช้เมาส์คลิกและคีย์บอร์ดพิมพ์บนมือถือ หากไม่พบ ให้ดูหมวดแอปที่ติดตั้งหรือแอปที่ดาวน์โหลด"
+        }
     DashboardPanel(borderColor = if (blocking) MineShareTokens.Accent.copy(alpha = 0.5f) else MineShareTokens.Hairline) {
         Text(
             if (blocking) "เปิดการควบคุมมือถือก่อนใช้เมาส์" else "เปิดการควบคุมมือถือ",
@@ -829,10 +888,16 @@ private fun ControlPermissionPanel(blocking: Boolean, accessibility: () -> Unit)
             color = if (blocking) MineShareTokens.Accent else MineShareTokens.TextPrimary,
         )
         if (blocking) {
+            if (state.shizukuAvailable) {
+                Button(onClick = shizuku, shape = CircleShape) { Text("เชื่อมต่อผ่าน Shizuku") }
+            }
             Button(onClick = accessibility, shape = CircleShape) { Text("เปิดสิทธิ์ควบคุม") }
         }
         Text(explanation, color = MineShareTokens.TextMuted)
         if (!blocking) {
+            if (state.shizukuAvailable) {
+                Button(onClick = shizuku, shape = CircleShape) { Text("เชื่อมต่อผ่าน Shizuku") }
+            }
             OutlinedButton(onClick = accessibility, shape = CircleShape) { Text("เปิดสิทธิ์ควบคุม") }
         }
     }

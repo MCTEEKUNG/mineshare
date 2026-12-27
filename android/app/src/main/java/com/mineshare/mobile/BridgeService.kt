@@ -47,6 +47,10 @@ data class PhoneState(
     val remoteVolume: Boolean = false,
     val paused: Boolean = false,
     val lastFileStatus: String? = null,
+    val inputBackend: InputBackend = InputBackend.NONE,
+    val shizukuAvailable: Boolean = false,
+    val shizukuGranted: Boolean = false,
+    val overlayGranted: Boolean = false,
 )
 
 object BridgeState {
@@ -57,6 +61,25 @@ object BridgeState {
     fun command(type: String, configure: JSONObject.() -> Unit = {}) {
         service?.send(JSONObject().put("type", type).apply(configure))
     }
+    fun refreshInputState(
+        accessibility: Boolean = MineShareAccessibility.instance != null,
+        shizukuReady: Boolean = service?.isShizukuReady() == true,
+        shizukuAvailable: Boolean = service?.isShizukuAvailable() == true,
+        shizukuGranted: Boolean = service?.hasShizukuPermission() == true,
+        overlayGranted: Boolean = service?.hasOverlayPermission() == true,
+    ) {
+        val backend = resolveInputBackend(shizukuReady = shizukuReady, accessibilityReady = accessibility)
+        state.update {
+            it.copy(
+                accessibility = accessibility,
+                inputBackend = backend,
+                shizukuAvailable = shizukuAvailable,
+                shizukuGranted = shizukuGranted,
+                overlayGranted = overlayGranted,
+            )
+        }
+        service?.let { MineShareTileService.requestSync(it) }
+    }
 }
 
 class BridgeService : Service() {
@@ -64,6 +87,7 @@ class BridgeService : Service() {
     private var discovery: PeerDiscovery? = null
     private var audio: AudioBridge? = null
     private var clipboard: ClipboardBridge? = null
+    private var shizuku: ShizukuInputController? = null
     private var started = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -77,6 +101,14 @@ class BridgeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "banking_mode_stop") {
+            ConnectionPrefs.setPaused(this, true)
+            send(JSONObject().put("type", "release_input"))
+            MineShareAccessibility.instance?.shutdownForBankingMode()
+            shizuku?.stop()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == "stop") {
             ConnectionPrefs.setPaused(this, true)
             stopSelf()
@@ -101,6 +133,12 @@ class BridgeService : Service() {
                     BridgeState.state.update { it.copy(sharingAudio = active) }
                 }.also { it.startPlayback(scope) }
                 clipboard = ClipboardBridge(this, ::send).also { it.start() }
+                shizuku = ShizukuInputController(
+                    context = this,
+                    clipboard = { clipboard },
+                    onStateChanged = { BridgeState.refreshInputState() },
+                ).also { it.start() }
+                BridgeState.refreshInputState()
                 scope.launch {
                     var nextPermissionCheck = 0L
                     var lastEventAt = 0L
@@ -196,6 +234,19 @@ class BridgeService : Service() {
         }
     }
 
+    fun isShizukuReady(): Boolean = shizuku?.isReady == true
+    fun isShizukuAvailable(): Boolean = shizuku?.isShizukuAvailable() == true
+    fun hasShizukuPermission(): Boolean = shizuku?.hasPermission() == true
+    fun hasOverlayPermission(): Boolean = shizuku?.hasOverlayPermission() == true
+    fun requestShizukuPermission(): Boolean = shizuku?.requestPermission() == true
+    fun updatePointerOptions(options: PointerOptions) { shizuku?.updatePointerOptions(options) }
+
+    private fun activeInputController(): PhoneInputController? = when {
+        shizuku?.isReady == true -> shizuku
+        MineShareAccessibility.instance != null -> MineShareAccessibility.instance
+        else -> null
+    }
+
     fun handleVolumeKey(event: android.view.KeyEvent): Boolean = audio?.handleVolumeKey(event) == true
 
     private fun handle(event: JSONObject) {
@@ -221,11 +272,12 @@ class BridgeService : Service() {
             "input" -> {
                 if (event.optString("kind") == "peer_side") {
                     BridgeState.peerSides[event.optString("device_id")] = event.optString("side", "left")
+                    shizuku?.accept(event)
                     MineShareAccessibility.instance?.accept(event)
-                } else MineShareAccessibility.instance?.accept(event) ?: run {
+                } else activeInputController()?.accept(event) ?: run {
                     if (event.optString("kind") != "release") {
                         send(JSONObject().put("type", "release_input"))
-                        BridgeState.error("เปิดบริการควบคุมด้วย MineShare ในการช่วยเหลือการเข้าถึง แล้วกลับมาลองใช้เมาส์และคีย์บอร์ดอีกครั้ง")
+                        BridgeState.error("เชื่อมต่อ Shizuku หรือเปิดบริการควบคุมด้วย MineShare ในการช่วยเหลือการเข้าถึง แล้วลองใช้อีกครั้ง")
                     }
                 }
             }
@@ -252,10 +304,14 @@ class BridgeService : Service() {
     private fun updateForeground(capture: Boolean) {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, BridgeService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+        val banking = PendingIntent.getService(this, 2, Intent(this, BridgeService::class.java).setAction("banking_mode_stop"), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, "bridge")
             .setSmallIcon(com.mineshare.mobile.R.drawable.ic_mineshare_notification).setContentTitle("MineShare พร้อมใช้งาน")
             .setContentText(if (capture) "กำลังแชร์เสียงมือถือ · แตะเพื่อจัดการ" else "พร้อมเชื่อมต่อคอมพิวเตอร์ · แตะเพื่อจัดการ")
-            .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null, "พักการเชื่อมต่อ", stop).build()).build()
+            .setContentIntent(open).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "พักการเชื่อมต่อ", stop).build())
+            .addAction(Notification.Action.Builder(null, "โหมดแอปธนาคาร", banking).build())
+            .build()
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         if (capture) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         startForeground(1, notification, types)
@@ -265,10 +321,13 @@ class BridgeService : Service() {
         super.onConfigurationChanged(newConfig)
         val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
         send(JSONObject().put("type", "display").put("width", bounds.width()).put("height", bounds.height()))
+        shizuku?.refreshBounds()
         MineShareAccessibility.instance?.refreshBounds()
     }
 
     override fun onDestroy() {
+        shizuku?.stop()
+        shizuku = null
         clipboard?.stop()
         discovery?.close()
         audio?.close()
@@ -277,7 +336,14 @@ class BridgeService : Service() {
         started = false
         MineShareAccessibility.instance?.release()
         BridgeState.service = null
-        BridgeState.state.update { PhoneState(accessibility = it.accessibility, error = it.error) }
+        BridgeState.state.update {
+            PhoneState(
+                accessibility = MineShareAccessibility.instance != null,
+                inputBackend = resolveInputBackend(false, MineShareAccessibility.instance != null),
+                error = it.error,
+            )
+        }
+        MineShareTileService.requestSync(this)
         super.onDestroy()
     }
 }
