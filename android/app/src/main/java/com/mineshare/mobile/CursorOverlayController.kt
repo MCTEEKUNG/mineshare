@@ -10,14 +10,23 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 
 /**
- * Keep-alive, zero-relayout full-screen cursor overlay shared by Accessibility and Shizuku backends.
- * Moves [PointerArtwork] via GPU translationX/translationY rather than WindowManager.updateViewLayout.
+ * Cursor overlay shared by Accessibility and Shizuku backends.
+ *
+ * - For `TYPE_ACCESSIBILITY_OVERLAY`: uses a full-screen keep-alive FrameLayout moved via GPU
+ *   `translationX`/`translationY` (zero per-frame relayouts).
+ * - For `TYPE_APPLICATION_OVERLAY` (Shizuku mode): uses a small sprite-sized window offset by
+ *   +2 px from the exact hotspot so it NEVER covers the click/scroll coordinate `(x, y)`. That
+ *   prevents Android 12–17 `InputDispatcher` from setting `FLAG_WINDOW_IS_OBSCURED`, which apps
+ *   like X (Twitter), installers, and permission dialogs drop.
  */
 class CursorOverlayController(
     private val context: Context,
     private val windows: WindowManager,
     private val windowType: Int,
 ) {
+    private val useSmallWindow: Boolean =
+        windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+
     private var host: FrameLayout? = null
     private var cursor: PointerArtwork? = null
     private var options = PointerOptions()
@@ -31,7 +40,7 @@ class CursorOverlayController(
 
     @android.annotation.SuppressLint("RtlHardcoded")
     fun render(visualX: Float, visualY: Float) {
-        if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY && !Settings.canDrawOverlays(context)) {
+        if (useSmallWindow && !Settings.canDrawOverlays(context)) {
             return
         }
         try {
@@ -60,20 +69,27 @@ class CursorOverlayController(
                 }
                 host = currentHost
                 cursor = view
-                android.util.Log.i("MineShareInput", "cursor host add (type=$windowType) at ${visualX.toInt()},${visualY.toInt()}")
-                windows.addView(
-                    currentHost,
-                    WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        windowType,
-                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                        PixelFormat.TRANSLUCENT,
-                    ).apply { gravity = Gravity.TOP or Gravity.LEFT },
-                )
+                android.util.Log.i("MineShareInput", "cursor host add (type=$windowType small=$useSmallWindow) at ${visualX.toInt()},${visualY.toInt()}")
+                val w = if (useSmallWindow) view.artworkWidth else WindowManager.LayoutParams.MATCH_PARENT
+                val h = if (useSmallWindow) view.artworkHeight else WindowManager.LayoutParams.MATCH_PARENT
+                val params = WindowManager.LayoutParams(
+                    w,
+                    h,
+                    windowType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT,
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.LEFT
+                    if (useSmallWindow) {
+                        // Shift window slightly down-right so it never covers the exact (x, y) target.
+                        x = (visualX + 2f).toInt()
+                        y = (visualY + 2f).toInt()
+                    }
+                }
+                windows.addView(currentHost, params)
             }
             if (currentHost.visibility != View.VISIBLE) currentHost.visibility = View.VISIBLE
             val childParams = view.layoutParams as FrameLayout.LayoutParams
@@ -82,10 +98,25 @@ class CursorOverlayController(
                 childParams.height = view.artworkHeight
                 view.layoutParams = childParams
             }
-            val nextX = visualX - view.hotspotX
-            val nextY = visualY - view.hotspotY
-            if (view.translationX != nextX) view.translationX = nextX
-            if (view.translationY != nextY) view.translationY = nextY
+            if (useSmallWindow) {
+                val params = currentHost.layoutParams as WindowManager.LayoutParams
+                val nextX = (visualX + 2f).toInt()
+                val nextY = (visualY + 2f).toInt()
+                if (params.width != view.artworkWidth || params.height != view.artworkHeight ||
+                    params.x != nextX || params.y != nextY
+                ) {
+                    params.width = view.artworkWidth
+                    params.height = view.artworkHeight
+                    params.x = nextX
+                    params.y = nextY
+                    windows.updateViewLayout(currentHost, params)
+                }
+            } else {
+                val nextX = visualX - view.hotspotX
+                val nextY = visualY - view.hotspotY
+                if (view.translationX != nextX) view.translationX = nextX
+                if (view.translationY != nextY) view.translationY = nextY
+            }
         } catch (error: RuntimeException) {
             android.util.Log.w("MineShareInput", "cursor window needs reattachment", error)
             detachImmediate()

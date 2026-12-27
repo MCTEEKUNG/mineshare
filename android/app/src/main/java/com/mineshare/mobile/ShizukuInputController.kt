@@ -224,6 +224,7 @@ class ShizukuInputController(
             Shizuku.removeRequestPermissionResultListener(permissionListener)
         }
         if (bound) {
+            runCatching { remote?.destroy() }
             runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
             bound = false
         }
