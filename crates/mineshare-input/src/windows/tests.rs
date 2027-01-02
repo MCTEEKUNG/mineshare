@@ -927,3 +927,36 @@ fn desktop_inject_path_has_no_user_visible_stalls() {
         "desktop inject stalled for {max:?}, which is user-visible"
     );
 }
+
+#[test]
+fn uipi_access_denied_is_non_fatal_so_session_does_not_bounce_cursor() {
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
+
+    assert!(
+        handle_set_cursor_pos_result(Ok(()), "set desktop cursor position").unwrap(),
+        "successful SetCursorPos must report applied=true"
+    );
+    let access_denied = windows::core::Error::from(ERROR_ACCESS_DENIED.to_hresult());
+    assert!(
+        !handle_set_cursor_pos_result(Err(access_denied), "set desktop cursor position").unwrap(),
+        "UIPI ERROR_ACCESS_DENIED must not tear down the inject queue"
+    );
+    let other_err = windows::core::Error::from(ERROR_INVALID_PARAMETER.to_hresult());
+    assert!(
+        handle_set_cursor_pos_result(Err(other_err), "set desktop cursor position").is_err(),
+        "non-UIPI SetCursorPos errors must still propagate"
+    );
+
+    assert!(
+        handle_send_input_result(1, ERROR_ACCESS_DENIED, "SendInput").unwrap(),
+        "sent == 1 must report applied=true"
+    );
+    assert!(
+        !handle_send_input_result(0, ERROR_ACCESS_DENIED, "SendInput").unwrap(),
+        "UIPI ERROR_ACCESS_DENIED on SendInput must not tear down the inject queue"
+    );
+    assert!(
+        handle_send_input_result(0, ERROR_INVALID_PARAMETER, "SendInput").is_err(),
+        "non-UIPI SendInput rejection must still propagate"
+    );
+}

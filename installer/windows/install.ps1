@@ -1,4 +1,4 @@
-# MineShare — Windows per-user installer.
+﻿# MineShare — Windows per-user installer.
 #
 # The GUI embeds the complete bridge runtime. Windows audio, clipboard, and
 # input hooks require the interactive user session, so MineShare is launched by
@@ -33,6 +33,26 @@ if (-not (Test-Path -LiteralPath $BuiltIcon)) {
 }
 $IconHash = (Get-FileHash -LiteralPath $BuiltIcon -Algorithm SHA256).Hash.Substring(0, 12)
 $InstalledIcon = Join-Path $InstallDir "mineshare-app-$IconHash.ico"
+
+$ExistingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+$DesiredRunLevel = if ($ExistingTask -and $ExistingTask.Principal.RunLevel -eq 'Highest') { 'Highest' } else { 'Limited' }
+$IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)
+if ($DesiredRunLevel -eq 'Highest' -and -not $IsAdmin) {
+    Write-Host '==> requesting administrator approval to update elevated MineShare installation'
+    $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @(
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', $PSCommandPath,
+        '-BuiltExe', $BuiltExe,
+        '-BuiltIcon', $BuiltIcon
+    )
+    if ($p.ExitCode -ne 0) {
+        throw "Elevated installation failed with exit code $($p.ExitCode)"
+    }
+    exit 0
+}
 
 Get-Process -Name 'mineshare-app', 'mineshare-daemon' -ErrorAction SilentlyContinue |
     ForEach-Object {
@@ -69,33 +89,53 @@ Start-Process ie4uinit.exe -ArgumentList '-show' -Wait
     Write-Host "==> removing legacy startup entry: $_"
     Remove-Item -LiteralPath $_ -Force
 }
+$ExistingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+$DesiredRunLevel = if ($ExistingTask -and $ExistingTask.Principal.RunLevel -eq 'Highest') { 'Highest' } else { 'Limited' }
+$IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)
 Unregister-ScheduledTask -TaskName 'MineShareDaemon' -Confirm:$false -ErrorAction SilentlyContinue
-Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 
-Write-Host "==> registering the single per-user logon task: $TaskName"
-$Action = New-ScheduledTaskAction -Execute $InstalledExe -Argument '--mineshare-autostart' -WorkingDirectory $InstallDir
-$Trigger = New-ScheduledTaskTrigger -AtLogOn -User $InteractiveUser
-$Principal = New-ScheduledTaskPrincipal `
-    -UserId $InteractiveUser `
-    -LogonType Interactive `
-    -RunLevel Limited
-$TaskSettings = New-ScheduledTaskSettingsSet `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable `
-    -MultipleInstances IgnoreNew `
-    -ExecutionTimeLimit ([TimeSpan]::Zero)
-Register-ScheduledTask `
-    -TaskName $TaskName `
-    -Action $Action `
-    -Trigger $Trigger `
-    -Principal $Principal `
-    -Settings $TaskSettings `
-    -Description 'MineShare cross-machine input and audio bridge' |
-    Out-Null
+if ($ExistingTask -and $DesiredRunLevel -eq 'Highest' -and -not $IsAdmin) {
+    Write-Host "==> preserving existing elevated scheduled task: $TaskName (RunLevel=Highest)"
+} else {
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+
+    Write-Host "==> registering the single per-user logon task: $TaskName (RunLevel=$DesiredRunLevel)"
+    $Action = New-ScheduledTaskAction -Execute $InstalledExe -Argument '--mineshare-autostart' -WorkingDirectory $InstallDir
+    $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $InteractiveUser
+    $Principal = New-ScheduledTaskPrincipal `
+        -UserId $InteractiveUser `
+        -LogonType Interactive `
+        -RunLevel $DesiredRunLevel
+    $TaskSettings = New-ScheduledTaskSettingsSet `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable `
+        -MultipleInstances IgnoreNew `
+        -ExecutionTimeLimit ([TimeSpan]::Zero)
+    Register-ScheduledTask `
+        -TaskName $TaskName `
+        -Action $Action `
+        -Trigger $Trigger `
+        -Principal $Principal `
+        -Settings $TaskSettings `
+        -Description 'MineShare cross-machine input and audio bridge' |
+        Out-Null
+}
 
 Write-Host '==> starting MineShare'
-Start-ScheduledTask -TaskName $TaskName
+try {
+    Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+} catch {
+    if ($DesiredRunLevel -eq 'Highest' -and -not $IsAdmin) {
+        Write-Host '==> requesting administrator approval to start elevated MineShare task'
+        Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList `
+            '-NoProfile', '-NonInteractive', '-Command', "Start-ScheduledTask -TaskName '$TaskName'"
+    } else {
+        throw
+    }
+}
 
 Write-Host ''
 Write-Host '==> done.'

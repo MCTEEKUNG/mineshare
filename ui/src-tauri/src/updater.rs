@@ -229,7 +229,9 @@ fn start_installer(installer: &Path, exit: impl FnOnce()) -> Result<()> {
             "Hidden",
             "-Command",
             "Start-Sleep -Seconds 2; Start-Process -FilePath $env:MS_INSTALLER -ArgumentList '/S' -Wait; \
-             Start-Process -FilePath $env:MS_APP",
+             $t=Get-ScheduledTask -TaskName MineShareLaunch -ErrorAction SilentlyContinue; \
+             if($t -and $t.Settings.Enabled){try{Start-ScheduledTask -TaskName MineShareLaunch -ErrorAction Stop}catch{Start-Process -FilePath $env:MS_APP}} \
+             else{Start-Process -FilePath $env:MS_APP}",
         ])
         .env("MS_INSTALLER", installer)
         .env("MS_APP", std::env::current_exe()?)

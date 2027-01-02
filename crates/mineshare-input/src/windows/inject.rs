@@ -8,7 +8,9 @@ use anyhow::{Context, Result};
 use enigo::{Button as EButton, Direction, Enigo, Key as EKey, Keyboard, Mouse, Settings};
 use parking_lot::Mutex;
 use tracing::{debug, info, warn};
-use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, GetLastError, LPARAM, POINT, WIN32_ERROR, WPARAM,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
@@ -92,6 +94,59 @@ impl EnigoInject {
     }
 }
 
+pub(super) fn is_uipi_win32_error(err: WIN32_ERROR) -> bool {
+    err == ERROR_ACCESS_DENIED
+}
+
+pub(super) fn is_uipi_hresult(code: windows::core::HRESULT) -> bool {
+    code == ERROR_ACCESS_DENIED.to_hresult()
+}
+
+pub(super) fn note_uipi_blocked(action: &'static str) {
+    static LAST_WARN_MS: AtomicU64 = AtomicU64::new(0);
+    let now = crate::now_ms();
+    let prev = LAST_WARN_MS.load(Ordering::Relaxed);
+    if (prev == 0 || now.saturating_sub(prev) >= 5_000)
+        && LAST_WARN_MS
+            .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        warn!(
+            action,
+            "Windows UIPI blocked input into an elevated window; run MineShare as administrator to control Task Manager and other admin windows"
+        );
+    }
+}
+
+pub(super) fn handle_set_cursor_pos_result(
+    result: windows::core::Result<()>,
+    action: &'static str,
+) -> Result<bool> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(err) if is_uipi_hresult(err.code()) => {
+            note_uipi_blocked(action);
+            Ok(false)
+        }
+        Err(err) => Err(err).context(action),
+    }
+}
+
+pub(super) fn handle_send_input_result(
+    sent: u32,
+    last_error: WIN32_ERROR,
+    action: &'static str,
+) -> Result<bool> {
+    if sent == 1 {
+        return Ok(true);
+    }
+    if is_uipi_win32_error(last_error) {
+        note_uipi_blocked(action);
+        return Ok(false);
+    }
+    anyhow::bail!("{action} was rejected (win32 error {})", last_error.0);
+}
+
 pub(super) fn send_relative_mouse_input(dx: i32, dy: i32) -> Result<()> {
     let input = INPUT {
         r#type: INPUT_MOUSE,
@@ -107,7 +162,8 @@ pub(super) fn send_relative_mouse_input(dx: i32, dy: i32) -> Result<()> {
         },
     };
     let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
-    anyhow::ensure!(sent == 1, "SendInput relative mouse move was rejected");
+    let last_error = unsafe { GetLastError() };
+    handle_send_input_result(sent, last_error, "SendInput relative mouse move")?;
     Ok(())
 }
 
@@ -116,7 +172,7 @@ pub(super) fn move_desktop_cursor_rel(dx: i32, dy: i32) -> Result<()> {
     unsafe { GetCursorPos(&mut cursor) }.context("get desktop cursor position")?;
     let x = cursor.x.saturating_add(dx);
     let y = cursor.y.saturating_add(dy);
-    unsafe { SetCursorPos(x, y) }.context("set desktop cursor position")?;
+    handle_set_cursor_pos_result(unsafe { SetCursorPos(x, y) }, "set desktop cursor position")?;
     Ok(())
 }
 
@@ -245,7 +301,8 @@ pub(super) fn send_desktop_mouse_abs(x: i32, y: i32) -> Result<()> {
         },
     };
     let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
-    anyhow::ensure!(sent == 1, "SendInput desktop mouse move was rejected");
+    let last_error = unsafe { GetLastError() };
+    handle_send_input_result(sent, last_error, "SendInput desktop mouse move")?;
     Ok(())
 }
 
@@ -364,9 +421,10 @@ impl InputInject for EnigoInject {
 
     fn warp_pointer(&self, x: i32, y: i32) -> Result<()> {
         end_drag(false);
-        unsafe { SetCursorPos(x, y) }.context("restore relay cursor")?;
-        LAST_X.store(x, Ordering::Relaxed);
-        LAST_Y.store(y, Ordering::Relaxed);
+        if handle_set_cursor_pos_result(unsafe { SetCursorPos(x, y) }, "restore relay cursor")? {
+            LAST_X.store(x, Ordering::Relaxed);
+            LAST_Y.store(y, Ordering::Relaxed);
+        }
         Ok(())
     }
 
@@ -450,7 +508,13 @@ impl InputInject for EnigoInject {
             debug!(?btn, "ignored unowned injected mouse-button release");
             return Ok(());
         }
-        self.inner.lock().button(b, dir).context("enigo button")?;
+        if let Err(err) = self.inner.lock().button(b, dir) {
+            if is_uipi_win32_error(unsafe { GetLastError() }) {
+                note_uipi_blocked("enigo button");
+                return Ok(());
+            }
+            return Err(err).context("enigo button");
+        }
         if down {
             held.insert(edge);
         } else {
@@ -628,7 +692,8 @@ pub(super) fn send_wheel_input(delta: f32, horizontal: bool) -> Result<()> {
         },
     };
     let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
-    anyhow::ensure!(sent == 1, "SendInput wheel event was rejected");
+    let last_error = unsafe { GetLastError() };
+    handle_send_input_result(sent, last_error, "SendInput wheel event")?;
     Ok(())
 }
 
@@ -744,7 +809,8 @@ pub(super) fn send_scancode_key_input(spec: KeyInjectionSpec, down: bool) -> Res
         },
     };
     let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
-    anyhow::ensure!(sent == 1, "SendInput keyboard event was rejected");
+    let last_error = unsafe { GetLastError() };
+    handle_send_input_result(sent, last_error, "SendInput keyboard event")?;
     Ok(())
 }
 

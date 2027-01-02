@@ -53,6 +53,11 @@ export default function StartupSection() {
         {t("admin_enabled")}
       </label>
       <p className="text-xs text-ds-text-muted mt-2">{t(admin.available ? "admin_hint" : "admin_needs_startup")}</p>
+      {admin.enabled && !admin.elevated ? <div role="status" className="mt-3 rounded-xl border border-ds-danger/40 bg-ds-danger/10 p-3">
+        <p className="text-xs text-ds-danger">{t("admin_not_elevated")}</p>
+        <button type="button" className="btn-primary mt-2 text-xs" disabled={busy}
+          onClick={() => changeAdmin(true)}>{t("admin_restart_now")}</button>
+      </div> : null}
       {adminBusy ? <p role="status" className="text-xs text-ds-text-muted mt-2">{t("admin_restart")}</p> : null}
     </div> : null}
     {error ? <p role="alert" className="text-xs text-ds-danger mt-3">{error}</p> : null}
